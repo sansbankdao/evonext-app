@@ -12,6 +12,7 @@ import {
     CheckIcon,
     XMarkIcon,
     ArrowLeftIcon,
+    KeyIcon,
 } from '@heroicons/react/24/outline'
 import { Sidebar } from '@/components/layout/sidebar'
 import { RightSidebar } from '@/components/layout/right-sidebar'
@@ -256,6 +257,11 @@ function ProfilePage() {
     // Account Settings: open the settings page
     const handleAccountSettings = () => {
         router.push('/settings')
+    }
+
+    /* The Identity & Keys manager (the on-chain key registry). */
+    const handleIdentityKeys = () => {
+        router.push('/identity')
     }
 
     const handleRandomizeAvatar = () => {
@@ -520,6 +526,20 @@ function ProfilePage() {
                             <div className="flex-1 text-left">
                                 <p className="font-medium">Account Settings</p>
                                 <p className="text-sm text-gray-500">Manage your account</p>
+                            </div>
+                        </button>
+
+                        <button
+                            onClick={handleIdentityKeys}
+                            className="w-full p-4 rounded-lg border border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-950 transition-colors flex items-center gap-3"
+                        >
+                            <div className="h-10 w-10 rounded-lg bg-sky-100 dark:bg-sky-950 flex items-center justify-center">
+                                <KeyIcon className="h-5 w-5 text-sky-500" />
+                            </div>
+
+                            <div className="flex-1 text-left">
+                                <p className="font-medium">Identity &amp; Keys</p>
+                                <p className="text-sm text-gray-500">Manage your registered keys on-chain</p>
                             </div>
                         </button>
                     </div>

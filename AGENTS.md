@@ -5360,3 +5360,108 @@ playwright 2/2 · deployed + the live connect chunk verified
 byte-identical to the local build via cmp (the `curl | sha256sum`
 mismatch earlier was a stale edge copy mid-propagation — use cmp or a
 two-step download for the deploy check).
+
+## F64 — THE FULL IDENTITY MANAGER: on-chain key ADD + DISABLE + the
+## ACTIVE/NOT-ACTIVE session layer — LIVE-VERIFIED end-to-end on testnet
+## (2026-12-14, commit follows)
+
+The owner's directive: "we need a way to manage Identities … ADD more
+ACTIVE keys, e.g. TRANSFER and ENCRYPTION … besides REGISTERING, we also
+have to manage ACTIVE vs NOT-ACTIVE in the browser". Shipped:
+
+**(a) `lib/identity-keys.ts` (NEW)** — the on-chain write engine, built
+on the SDK surface with zero prior app callers (wasm_sdk.d.ts):
+- `sdk.identityUpdate({identity, addPublicKeys?, disablePublicKeys?,
+  signer})` (:16001) — a NEW key "signs its own registration" and the
+  signer must ALSO hold the MASTER key; DISABLE "cannot disable master,
+  critical auth, or transfer keys".
+- `sdk.identityUpdateKeyLimits` (:16013) — `raiseKeyLimits` shipped in
+  the lib (only ever LOOSENS; the UI lands when real keys carry limits).
+- `fetchIdentityKeyDetails` — every key's full on-chain state (disabledAt/
+  totalBudget/expiresAt via the class getters + the toJSON tolerance).
+- **DERIVATION: new keys are SEED-DERIVED at fresh indices n' = 5,6,7…
+  beyond the standard 5-key layout** (m/9'/{5|1}'/5'/0'/0'/{idx}'/{n} —
+  the registrar pattern). NEVER random keys — the phrase is the backup.
+  keyId = max existing + 1; slots skip indices whose key material is
+  already registered; the master-key resolution WALKS identity indices
+  and PROVES control by material match (a wrong stored identity_idx
+  still resolves).
+- **`LEGAL_SECURITY`** (live-proven): the protocol PINS purpose↔security
+  pairings — the chain REFUSED 'purpose ENCRYPTION allows only for
+  "[MEDIUM]" security levels, but got CRITICAL'. TRANSFER→CRITICAL,
+  AUTHENTICATION→CRITICAL|HIGH, ENCRYPTION→MEDIUM. The lib pre-refuses
+  illegal pairs BEFORE signing; the UI's security select only offers
+  the legal set per purpose.
+- **The F57h poll in every post-verify**: `identityUpdate` returns after
+  the BROADCAST, not after the block (live-proven — the disable's first
+  re-read missed it; disabledAt appeared one block later) — a bounded
+  12×15s poll turns the race into an honest wait.
+- Session bridge: keys registered FROM THIS BROWSER auto-ACTIVATE (the
+  fresh WIF lands in the keystore via addSessionKey — its own reenroll
+  hooks keep the vaults consistent); disabled keys are de-activated.
+- Honest gates: ADD strictly needs the phrase (fresh keys derive from
+  it); DISABLE accepts the phrase OR a keystore-held master WIF
+  (WIF-only sessions get the actionable error).
+
+**(b) `/identity` (NEW page, withAuth, the sidebar shell)** — the manager
+table: REGISTERED/ACTIVE/NOT-ACTIVE/DISABLED badges per key, the
+SIGN-IN badge on the master, purpose/security/type chips, fingerprints,
+budgets/expiry, Activate… (paste WIF → addSessionKey) / Deactivate /
+Disable (confirm dialog) actions, the protocol-refusal hint on the
+protected keys, the add-key card (purpose/security/effectiveSecurity),
+and the just-added WIF panel (copyable, once, with the phrase-is-the-
+backup note). The F57k/F61 session-event listeners re-derive on
+lock/unlock. LINKED from /profile Quick Actions ("Identity & Keys" —
+KeyIcon) + a banner on Settings → Keys.
+
+**(c) LIVE VERIFICATION (EcbX…, testnet, the F51b/F54 bar)**:
+- **ADD**: keys #5 TRANSFER/CRITICAL (derivation idx 5), #6
+  ENCRYPTION/MEDIUM (idx 6), #7 AUTHENTICATION/HIGH (idx 7) registered
+  in ONE identityUpdate through the real lib — 8 keys on-chain
+  (getIdentity re-read, exact material match).
+- **DISABLE**: #7 disabledAt=1797286119739 verified on-chain.
+- **THE SIGNING PROOF**: the NEW transfer key #5 signed a REAL
+  1,000,000-credit transfer EcbX→8Yj6 — recipient delta EXACTLY
+  +1,000,000, sender −4,102,040 (amount + the 3,102,020 fee).
+  GOTCHA: identityCreditTransfer AUTO-SELECTS the identity's FIRST
+  transfer key (keyId 3) regardless of the signer's keys ("No private
+  key found for public key hash d63def52…") — pass `signingKey`
+  explicitly to sign with a SPECIFIC key. The app's own sendCredit is
+  UNAFFECTED (getTransferKey material-matches the derived n'=3 key).
+- **BROWSER E2E (the full production UI, real on-chain op)**: login →
+  /profile → Identity & Keys → the table (8 keys, #7 DISABLED, refusal
+  hints) → Activate #6 via the pasted WIF → ACTIVE → Deactivate → the
+  UI ADD (ENCRYPTION/MEDIUM) → **key #8 registered ON-CHAIN through the
+  production UI** → the independent chain check → ZERO page errors.
+  EcbX now carries 9 keys (2 added TRANSFER + ENCRYPTION usable, 1
+  disabled throwaway, 1 UI-added ENCRYPTION).
+
+**(d) GOTCHAS (cost real time — carry forward)**:
+- The connect-page Sign In button needs BOTH the phrase filled AND
+  engineReady — a driver that waits for "enabled" BEFORE typing
+  deadlocks forever. Fill the words FIRST, then wait.
+- `page.waitForFunction(fn, {timeout})` passes options as the ARG param
+  — the signature is (fn, arg, options); every wait silently ran at
+  the 30s default.
+- The Deactivate toast says "still registered on-chain" — a toast-text
+  wait for 'registered on-chain' false-matches it. Wait for the
+  refreshed TABLE state instead.
+- The sansbank VM's global pnpm is 9.15.4 (too old — "packages field
+  missing"); `corepack pnpm` (11.21.0 prepared/activated) is the runner.
+  Its `node_modules/.bin/esbuild` shim misfires (the ELF as a script) —
+  invoke node_modules/.pnpm/esbuild@*/node_modules/esbuild/bin/esbuild
+  DIRECTLY. Playwright browsers needed a version-matched
+  `playwright install chromium`. rsync WITH MULTIPLE SOURCES STRIPS THE
+  DIRECTORY PREFIX — a stray root identity-keys.ts broke tsc with
+  phantom module-not-found errors until removed.
+- evorunner was UNREACHABLE all session ("No route to host") — the
+  sansbank VM (127.0.0.1:2223, node 24.20.0, 4 cores) carried every
+  gate + the live probes.
+
+**(e) Gates**: tsc 0 · eslint clean on every touched file · **407/407
+(41 files** — +24 identity-keys tests: the normalization shapes, the
+disable rules, keyId assignment, the illegal-pair pre-refusal, the full
+ADD contract incl. the signer WIF set + auto-ACTIVATION, the disable
+contract + every refusal, the WIF-only-master keystore path, the
+idx-walk) · build 37/37 pages (36 + /identity) with the wasm strip ·
+playwright 2/2 (dedicated :3999) · deployed + prod-verified below.

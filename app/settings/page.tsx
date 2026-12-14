@@ -543,6 +543,15 @@ function SettingsPage() {
 
     const renderKeysSettings = () => (
         <div className="p-6 space-y-6">
+            {/* The ON-CHAIN manager lives at /identity — this panel manages
+                what THIS SESSION holds. */}
+            <div className="rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 p-4">
+                <p className="text-sm font-medium text-sky-900 dark:text-sky-200">Need to register or disable a key on-chain?</p>
+                <p className="text-xs text-sky-800 dark:text-sky-300 mt-1">
+                    The full Identity &amp; Keys manager (add new TRANSFER or ENCRYPTION keys, disable added keys) lives on your profile —{' '}
+                    <Link href="/identity" className="underline font-medium">open it here</Link>.
+                </p>
+            </div>
             <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-4">
                 <p className="text-sm font-medium text-amber-900 dark:text-amber-200">Keys held by this session</p>
                 <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">
