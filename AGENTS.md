@@ -5365,6 +5365,10 @@ two-step download for the deploy check).
 ## ACTIVE/NOT-ACTIVE session layer — LIVE-VERIFIED end-to-end on testnet
 ## (2026-12-14, commit follows)
 
+**The feature handoff doc: `docs/HANDOFF-identity-manager.md`** — the
+three-concept model (REGISTERED / ACTIVE / DISABLED), every protocol
+rule, the live testnet evidence, and the dev gotchas in one place.
+
 The owner's directive: "we need a way to manage Identities … ADD more
 ACTIVE keys, e.g. TRANSFER and ENCRYPTION … besides REGISTERING, we also
 have to manage ACTIVE vs NOT-ACTIVE in the browser". Shipped:
