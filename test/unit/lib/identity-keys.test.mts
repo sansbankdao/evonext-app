@@ -265,6 +265,54 @@ describe('keyId assignment + key-type defaults', () => {
 })
 
 describe('addIdentityKeys (the on-chain ADD contract)', () => {
+    it('adds a RANDOM key from a WIF-only MASTER session (the legacy pk_ slot) — with the back-up flag', async () => {
+        /* The owner's report: signed in with the AUTH MASTER key (no
+         * phrase) — the master WIF sits in the LEGACY connect slot. The
+         * new key is generated FRESH (random), registers on-chain, and is
+         * flagged fromSeed=false so the UI shows the BACK-UP warning. */
+        memory.delete('mnemonic')
+        memory.set(`pk_${ID}`, k0.private_key_wif)
+        const origRandom = (globalThis as any).crypto.getRandomValues
+        let calls = 0
+        ;(globalThis as any).crypto.getRandomValues = (a: Uint8Array) => {
+            calls += 1
+            for (let i = 0; i < a.length; i++) a[i] = (calls + i) % 251 + 1 /* valid scalars */
+            return a
+        }
+        try {
+            const added = await addIdentityKeys({
+                network: NETWORK, identityId: ID,
+                newKeys: [{ purpose: 'TRANSFER', securityLevel: 'CRITICAL' }],
+            })
+            expect(added).toHaveLength(1)
+            expect(added[0].fromSeed).toBe(false)
+            expect(added[0].keyId).toBe(5)
+            expect(added[0].wif).toBeTruthy()
+            expect(added[0].wif).not.toBe(k5.private_key_wif) /* random, NOT derived */
+            /* The signer holds the LEGACY MASTER WIF + the new key. */
+            expect(fakes.signerWifs[0]).toBe(k0.private_key_wif)
+            expect(fakes.signerWifs).toContain(added[0].wif)
+            /* Registered on the fake chain with the hash160 data. */
+            expect(fakeSdk.identityUpdate).toHaveBeenCalledTimes(1)
+            const onChain = chain.find((k) => k.keyId === 5)
+            expect(onChain).toBeDefined()
+            /* Auto-ACTIVATED into the session keystore. */
+            const { loaded } = await listSessionKeys(NETWORK, ID)
+            expect(loaded.get(5)).toBeDefined()
+        } finally {
+            ;(globalThis as any).crypto.getRandomValues = origRandom
+        }
+    })
+
+    it('refuses honestly when the session holds NO master key (no phrase, no WIF)', async () => {
+        memory.delete('mnemonic')
+        await expect(addIdentityKeys({
+            network: NETWORK, identityId: ID,
+            newKeys: [{ purpose: 'TRANSFER', securityLevel: 'CRITICAL' }],
+        })).rejects.toThrow('MASTER')
+        expect(fakeSdk.identityUpdate).not.toHaveBeenCalled()
+    })
+
     it('pre-refuses the protocol\'s illegal purpose/security pairs BEFORE signing', async () => {
         /* Live-proven on testnet: the chain rejects ENCRYPTION+CRITICAL
          * with 'purpose ENCRYPTION allows only for [MEDIUM]'. */

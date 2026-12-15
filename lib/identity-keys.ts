@@ -41,7 +41,7 @@
 
 import { wasmSdkService, getWasmSdk } from './services/wasm-sdk-service'
 import { derive_key_from_seed_with_path } from './dash-wasm/compat'
-import { getMnemonic, getIdentityIdx } from './secure-storage'
+import { getMnemonic, getIdentityIdx, getPrivateKey } from './secure-storage'
 import {
     fetchRegisteredKeys,
     addSessionKey,
@@ -104,9 +104,13 @@ export interface AddedKey {
     keyType: string
     wif: string
     fingerprint: string
-    derivationIndex: number
+    derivationIndex?: number
     /* Whether the fresh WIF landed in the session keystore (ACTIVE). */
     activated: boolean
+    /* Seed-derived keys are backed by the recovery phrase; RANDOM keys
+     * (WIF-only master sessions) exist ONLY in the shown WIF + this
+     * browser — the user MUST back the WIF up (the UI warns). */
+    fromSeed: boolean
 }
 
 export interface IdentityKeyDetails {
@@ -310,6 +314,23 @@ async function resolveMasterWif(
         }
     }
 
+    /* 2.5 The LEGACY slot — the connect flow stores the submitted WIF
+     * under `pk_<identityId>` (the F55 WIF-only login). A session that
+     * signed in WITH the master key must be able to add keys (the
+     * owner's report): material-match it against the MASTER key. */
+    const legacyWif = getPrivateKey(identityId)
+    if (legacyWif) {
+        try {
+            const wasm: any = await import('./dash-wasm/wasm_sdk')
+            const legacyHash = wasm.PrivateKey.fromWIF(legacyWif).getPublicKeyHash()
+            const masterEntry = details.find((d) => d.isMaster)
+                ?? details.find((d) => d.purposeNumber === 0 && d.securityLevelNumber === 0)
+            if (masterEntry && masterEntry.dataHex.toLowerCase() === String(legacyHash).toLowerCase()) {
+                return { wif: legacyWif, viaMnemonic: false, identityIdx: getIdentityIdx() || 0 }
+            }
+        } catch { /* an invalid legacy WIF — fall through to the honest error */ }
+    }
+
     throw new Error(
         'On-chain key changes are signed by your MASTER key. Reconnect with your recovery phrase' +
         ' (or add the master key\u2019s WIF under Settings \u2192 Keys) first.'
@@ -322,9 +343,12 @@ async function resolveMasterWif(
  * ------------------------------------------------------------------------- */
 
 interface DerivationSlot {
-    n: number
-    derived: { public_key: string, private_key_wif: string }
+    n?: number
+    derived?: { public_key: string, private_key_wif: string }
+    publicKeyHex: string
+    wif: string
     hashHex: string
+    fromSeed: boolean
 }
 
 const keyPath = (network: 'mainnet' | 'testnet', idx: number, n: number) =>
@@ -337,19 +361,50 @@ async function nextFreeDerivationSlots(
     count: number,
 ): Promise<DerivationSlot[]> {
     const mnemonic = getMnemonic()
-    if (!mnemonic) {
-        throw new Error('Adding keys derives them from your recovery phrase — reconnect with the phrase to add keys.')
+    if (mnemonic) {
+        /* The seed path: phrase-derived at fresh indices — the recovery
+         * phrase IS the backup. */
+        const slots: DerivationSlot[] = []
+        for (let n = FIRST_CUSTOM_DERIVATION_INDEX; n <= MAX_DERIVATION_INDEX && slots.length < count; n++) {
+            const derived = derive_key_from_seed_with_path(
+                mnemonic, undefined, keyPath(network, identityIdx, n), network)
+            const hashHex = masterHashHex(derived as any)
+            if (takenHexes.has(hashHex)) continue
+            slots.push({ n, derived: derived as any, publicKeyHex: derived.public_key, wif: derived.private_key_wif, hashHex, fromSeed: true })
+        }
+        if (slots.length < count) {
+            throw new Error('No free key derivation slots found for this identity.')
+        }
+        return slots
     }
+
+    /* NO phrase (a WIF-only session holding the MASTER key): generate
+     * FRESH RANDOM keys instead. The protocol only requires the new key
+     * to sign its own registration — derivation is a wallet convention,
+     * not a chain rule. The WIF is the ONLY copy (the phrase does NOT
+     * back it) — the UI shows it with a MANDATORY back-up warning. */
+    const wasm: any = await import('./dash-wasm/wasm_sdk')
     const slots: DerivationSlot[] = []
-    for (let n = FIRST_CUSTOM_DERIVATION_INDEX; n <= MAX_DERIVATION_INDEX && slots.length < count; n++) {
-        const derived = derive_key_from_seed_with_path(
-            mnemonic, undefined, keyPath(network, identityIdx, n), network)
-        const hashHex = masterHashHex(derived as any)
-        if (takenHexes.has(hashHex)) continue
-        slots.push({ n, derived: derived as any, hashHex })
+    let guard = 0
+    while (slots.length < count && guard < 64) {
+        guard += 1
+        const raw = new Uint8Array(32)
+        crypto.getRandomValues(raw)
+        let pk: any
+        try {
+            pk = wasm.PrivateKey.fromBytes(raw, network)
+        } catch {
+            /* An out-of-range draw (or a stubbed RNG) — regenerate. */
+            continue
+        }
+        const pubBytes = new Uint8Array(pk.getPublicKey().bytes())
+        const pubHex = binToHex(pubBytes as any)
+        const hashHex = binToHex(hash160(pubBytes as any))
+        if (takenHexes.has(hashHex)) continue /* ~2^-128, but check anyway */
+        slots.push({ publicKeyHex: pubHex, wif: pk.toWIF(), hashHex, fromSeed: false })
     }
     if (slots.length < count) {
-        throw new Error('No free key derivation slots found for this identity.')
+        throw new Error('Could not generate fresh key material — the random source is not producing valid keys.')
     }
     return slots
 }
@@ -395,11 +450,12 @@ export async function addIdentityKeys(opts: {
     }
     const details = identityKeyEntries(identity).map(normalizeKeyDetails)
 
-    onProgress?.('Deriving the new keys from your recovery phrase\u2026')
-    /* ADD strictly requires the phrase (fresh keys derive from the seed). */
-    if (!getMnemonic()) {
-        throw new Error('Adding keys derives them from your recovery phrase — reconnect with the phrase to add keys.')
-    }
+    onProgress?.(getMnemonic()
+        ? 'Deriving the new keys from your recovery phrase\u2026'
+        : 'Generating a fresh key — you will need to back up its WIF\u2026')
+    /* ADD needs the MASTER key (phrase session OR a keystore-held master
+     * WIF — a WIF-only master session CAN add keys; they are generated
+     * random, not seed-derived). */
     const master = await resolveMasterWif(network, identityId, details)
 
     const takenHexes = new Set(details.map((d) => d.dataHex))
@@ -413,7 +469,7 @@ export async function addIdentityKeys(opts: {
     newKeys.forEach((req, i) => {
         const slot = slots[i]
         const keyType = req.keyType ?? defaultKeyTypeFor(req.purpose)
-        const pubBytes = new Uint8Array(hexToBin(slot.derived.public_key))
+        const pubBytes = new Uint8Array(hexToBin(slot.publicKeyHex))
         const data = keyType === 'ECDSA_HASH160'
             ? hash160(pubBytes as any)
             : pubBytes
@@ -432,10 +488,11 @@ export async function addIdentityKeys(opts: {
             purpose: req.purpose,
             securityLevel: req.securityLevel,
             keyType,
-            wif: slot.derived.private_key_wif,
+            wif: slot.wif,
             fingerprint: slot.hashHex.slice(0, 16),
             derivationIndex: slot.n,
             activated: false,
+            fromSeed: slot.fromSeed,
         })
         keyId += 1
     })

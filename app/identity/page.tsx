@@ -36,6 +36,7 @@ import {
 } from '@heroicons/react/24/outline'
 import { Sidebar } from '@/components/layout/sidebar'
 import { RightSidebar } from '@/components/layout/right-sidebar'
+import { SessionLockBanner } from '@/components/wallet/session-lock-banner'
 import { Button } from '@/components/ui/button'
 import { withAuth, useAuth } from '@/contexts/auth-context'
 import { useNetwork } from '@/contexts/network-context'
@@ -92,6 +93,9 @@ function IdentityKeysPage() {
 
     const [details, setDetails] = useState<IdentityKeyDetails[] | null>(null)
     const [loaded, setLoaded] = useState<Map<number, SessionKeyEntry>>(new Map())
+    /* The master key's id — the WIF-only add path signs with it when the
+     * session holds it (the keystore/legacy slot), even without a phrase. */
+    const masterKeyId = (details ?? []).find((k) => k.isMaster)?.keyId
     const [loadError, setLoadError] = useState<string | null>(null)
     const [isLoading, setIsLoading] = useState(true)
     const [busyMessage, setBusyMessage] = useState<string | null>(null)
@@ -274,6 +278,18 @@ function IdentityKeysPage() {
                             <ArrowPathIcon className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
                         </Button>
                     </div>
+
+                    {/* The F57b unlock/reconnect banner (the /wallet pattern) —
+                     * explains WHY keys are NOT-ACTIVE after a reload. */}
+                    <SessionLockBanner />
+
+                    {loaded.size === 0 && (
+                        <p className="text-xs text-gray-500">
+                            No keys are ACTIVE in this browser yet. Key material lives in this tab&apos;s memory only and is
+                            wiped on every reload (by design) — unlock above, reconnect, or use Activate… on a key to load
+                            its private key (WIF) here.
+                        </p>
+                    )}
 
                     {/* The key table */}
                     <div className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5">
@@ -460,12 +476,17 @@ function IdentityKeysPage() {
                                 Add key
                             </Button>
                         </div>
-                        {!hasMnemonic() && (
+                        {!hasMnemonic() && (masterKeyId !== undefined && loaded.has(masterKeyId) ? (
                             <p className="mt-3 text-xs text-amber-600 dark:text-amber-400">
-                                This is a private-key session — on-chain key changes need your recovery phrase
-                                (new keys derive from it). <Link href="/connect" className="underline">Reconnect</Link> with the phrase to add keys.
+                                No recovery phrase in this session — the new key will be generated fresh and shown ONCE.
+                                Your phrase does NOT back it up: copy the WIF and store it safely.
                             </p>
-                        )}
+                        ) : (
+                            <p className="mt-3 text-xs text-amber-600 dark:text-amber-400">
+                                On-chain key changes are signed by your MASTER key. <Link href="/connect" className="underline">Reconnect</Link> with
+                                the recovery phrase (or load the MASTER key&apos;s WIF under Settings → Keys) to add keys.
+                            </p>
+                        ))}
                         {busyMessage && (
                             <p className="mt-3 text-sm text-sky-600 dark:text-sky-400 flex items-center gap-2">
                                 <ArrowPathIcon className="h-4 w-4 animate-spin" />
@@ -480,10 +501,18 @@ function IdentityKeysPage() {
                             <h3 className="font-semibold text-green-900 dark:text-green-200">
                                 New key{justAdded.length > 1 ? 's' : ''} registered on-chain
                             </h3>
-                            <p className="text-xs text-green-800 dark:text-green-300">
-                                Your recovery phrase already backs these keys (they were derived from it). The WIF below lets you
-                                activate the key in another browser without the phrase.
-                            </p>
+                            {justAdded.some((a) => !a.fromSeed) ? (
+                                <p className="text-xs font-medium text-red-700 dark:text-red-300">
+                                    ⚠ These keys were generated FRESH in this browser — your recovery phrase does NOT back them up.
+                                    Copy each WIF below and store it safely NOW. If you lose a WIF, that key is unusable forever
+                                    (it stays on-chain but can never sign again). It is also saved in this browser&apos;s key vault.
+                                </p>
+                            ) : (
+                                <p className="text-xs text-green-800 dark:text-green-300">
+                                    Your recovery phrase already backs these keys (they were derived from it). The WIF below lets you
+                                    activate the key in another browser without the phrase.
+                                </p>
+                            )}
                             {justAdded.map((a) => (
                                 <div key={a.keyId} className="rounded-lg bg-white dark:bg-gray-900 border border-green-200 dark:border-green-900 p-3">
                                     <div className="flex items-center justify-between gap-2">
