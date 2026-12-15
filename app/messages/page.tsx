@@ -415,20 +415,20 @@ function MessagesPage() {
                             </div>
                             <p className="text-sm text-amber-800/80 dark:text-amber-200/80">
                                 {dmStatus === 'no-registered-encryption-key' && (
-                                    <>This identity has no ENCRYPTION key registered on-chain. Direct messages are encrypted end-to-end with it — only you can add it.</>
+                                    <>This identity has no ENCRYPTION key registered on-chain. Direct messages are encrypted end-to-end with it — only you can add it. A private-key session can generate a fresh one (its WIF is shown once for backup); a recovery-phrase session derives it automatically.</>
                                 )}
                                 {dmStatus === 'no-session-encryption-key' && (
-                                    <>This browser session holds no ENCRYPTION key for your identity. A recovery-phrase session derives it automatically; a private-key session needs the ENCRYPTION key (WIF) added under Settings → Keys.</>
+                                    <>Your identity HAS an ENCRYPTION key registered — this session just doesn&rsquo;t hold its private key yet. Activate it: copy the ENCRYPTION key&rsquo;s WIF and add it under Settings → Keys. (A recovery-phrase session derives it automatically; a private-key session activates each key individually.)</>
                                 )}
                                 {dmStatus === 'material-mismatch' && (
-                                    <>The key material in this session does not match the ENCRYPTION key registered on this identity. Reconnect with the recovery phrase that created it.</>
+                                    <>The ENCRYPTION key loaded in this session does not match the one registered on this identity. Load the correct WIF under Settings → Keys — or reconnect with the key that created this identity.</>
                                 )}
                                 {dmStatus === 'no-identity' && (
                                     <>Your identity could not be read from the network right now — try again in a moment.</>
                                 )}
                             </p>
-                            <Button size="sm" onClick={() => router.push('/identity')}>
-                                Add Encryption Key
+                            <Button size="sm" onClick={() => router.push(dmStatus === 'no-registered-encryption-key' ? '/identity' : '/settings?section=keys')}>
+                                {dmStatus === 'no-registered-encryption-key' ? 'Add Encryption Key' : 'Activate Encryption Key'}
                             </Button>
                         </div>
                     )}

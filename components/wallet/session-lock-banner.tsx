@@ -123,7 +123,7 @@ export function SessionLockBanner() {
             toast.success('Session unlocked — your keys are back.')
             await check()
         } catch (e: any) {
-            showErrorToast(e?.message || 'Unlock failed — reconnect with your recovery phrase or key instead.')
+            showErrorToast(e?.message || 'Unlock failed — reconnect with a private key (or your recovery phrase) instead.')
         } finally {
             setBusy(false)
         }
@@ -218,10 +218,10 @@ export function SessionLockBanner() {
                     <LockClosedIcon className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
                     <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
-                            Keys not in this session — reconnect to enable sends.
+                            Keys not in this session — reconnect with a private key (or your recovery phrase) to enable sends.
                         </p>
                         <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
-                            No unlock vault is set up on this device yet. Your balances still load; reconnect with your recovery phrase or key to sign — then set an unlock password here so future reloads unlock with one password.
+                            No unlock vault is set up on this device yet. Your balances still load; reconnect with a private key (or your recovery phrase) to sign — then set an unlock password here so future reloads unlock with one password (the vault stores every key you activated, individually).
                         </p>
                     </div>
                 </div>

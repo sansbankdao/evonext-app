@@ -21,7 +21,8 @@ history of this file (see log below for commit hashes) — keep only load-bearin
 
 - `tsc --noEmit` -> 0
 - `pnpm lint` (`eslint .`) -> 0 errors, 0 warnings
-- `pnpm test:run` -> 49 files, 487 tests passed (F67: +2 DM suites, +19); live e2e tests under `test/e2e/`
+- `pnpm test:run` -> 50 files, 498 tests passed (F68: +1 v15-routing suite +11; the dpns suite
+  re-pinned to the testnet routing; F67: +2 DM suites, +19); live e2e tests under `test/e2e/`
   are EXCLUDED from this suite (vitest.config.ts excludes `**/e2e/**`)
 - `pnpm test:coverage` -> 31.15% statements / 31.12% lines (the honest product-code
   denominator: lib/** + app/** + components/** + contexts/**, the vendored
@@ -5663,6 +5664,40 @@ The mobile-footer Messages entry answers the owner's "HOW do i get to
 /messages using the UI" (the desktop sidebar had it since F67; the
 mobile footer now carries it too).
 
+**(f-bis) F68b — THE OWNER'S CORRECTION: "WE DO NOT HAVE A SEED PHRASE —
+WE MUST SUPPORT INDIVIDUAL PRIVATE KEYS, ACTIVATED INDIVIDUALLY"**:
+the phrase-first guidance was WRONG for the owner's model. THE SHIPPED
+TRUTH (all live-proven 2026-12-15, the scratch-f68-wif-e2e.mjs browser
+run + the two-sided chain readback): a WIF-ONLY session does DMs
+end-to-end —
+- the private-key login (F55: paste ONE WIF, the identity auto-discovered,
+  no id field, no phrase);
+- /messages' missing-key dialog now routes PER STATUS: no key REGISTERED
+  → "Add Encryption Key" → /identity (F64 generates a FRESH RANDOM key
+  for phrase-less sessions — the WIF shown once, the ONLY backup);
+  key registered but NOT IN SESSION → "Activate Encryption Key" →
+  **/settings?section=keys** (a NEW deep link — the Settings page reads
+  ?section= on mount) where each key's WIF is activated INDIVIDUALLY
+  (the F57c Key Manager);
+- SEND #1 through the WIF-only session rendered + on-chain;
+- the unlock password vault (F57e) then wraps the WHOLE WIF set; a full
+  RELOAD → ONE password → BOTH WIFs restored → SEND #2 landed — no
+  reconnect, ever;
+- ZERO page errors; both stamps decrypt on BOTH sides (13-message thread).
+The banner/dialog copy flipped WIF-first everywhere ("reconnect with a
+private key (or your recovery phrase)"). NOTE for the seed-derived
+FEATURES only (the Transparent/Shielded receive addresses): the phrase
+genuinely IS required there (the F57j.3 card) — DMs and all social/
+wallet writes are NOT seed-bound.
+Driver lessons re-learned: (1) THE RSYNC FLATTENING BUG BIT AGAIN —
+`rsync -a app/messages/page.tsx app/settings/page.tsx host:web/app/`
+wrote BOTH as web/app/page.tsx (corrupting the root route!) and never
+updated the real targets — ALWAYS one source per rsync with the FULL
+destination path, then md5-verify BOTH sides; (2) waitForFunction(fn,
+arg, options) is THREE params — appending `undefined,` before the
+options when an arg already exists makes a 4-arg call where the
+timeout silently dies at the 30s default.
+
 **(f) RESIDUALS (recorded, deliberate)**: mainnet stays rc.8 (v14, live-proven —
 the F55 identity, the F62 wallet pass); when mainnet moves to v15 the same
 wall appears and the fork flips (the bridge's EvoSDK.mainnetTrusted exists).
@@ -5731,7 +5766,11 @@ vendored @dashevo/wasm-sdk 5.1.1 COMPRESSED module
 assets/wasm copy, cmp-verified; wasm GZIPPED-BASE64 EMBEDDED → no asset
 serving, a 15MB lazy webpack chunk under the Pages limit) used ONLY by the
 DM writes (lib/dm/v15-sdk.ts, lazy dynamic import). The full rc.8→5.1.1
-swap stays its own session. 5.1.1 WRITE RULES (live-proven): binary
+swap stays its own session. [SUPERSEDED SAME-DAY by F68 below: the bridge
+was extended app-wide — ALL testnet document writes + the DPNS pair route
+through it; the live matrix proved ONLY the document family dead (the
+identity/credit/token/withdrawal ops all pass on rc.8), so the "full
+swap" narrowed to the document fork.] 5.1.1 WRITE RULES (live-proven): binary
 properties MUST be Uint8Array (base64 strings → JsonSchemaError "is not
 of type 'array'"); the raw documentCreate does NOT auto-set $createdAt;
 init = EvoSDK.testnetTrusted({}).connect() + getWasmSdkConnected() (the

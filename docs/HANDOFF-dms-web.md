@@ -4,12 +4,22 @@
 # (written 2026-12-14, after the owner's live testnet success)
 #
 # STATUS 2026-12-15 (the F67 session): IMPLEMENTED + LIVE-VERIFIED —
-# see AGENTS.md F67 + docs/HANDOFF-dm-session-2026-12-15.md (the
-# continuation state). §5 below is ANSWERED: the format-v2 wall is
-# system-contract-only (rc.8 READS the DM contract fine — the probe
-# passed); the REAL wall was testnet's move to PROTOCOL v15, which kills
-# every rc.8 documentCREATE (id-derivation change) — solved scoped with
-# the vendored 5.1.1 compressed module for the DM writes only.
+# see AGENTS.md F67 + docs/HANDOFF-dm-session-2026-12-15.md. §5 below is
+# ANSWERED: the format-v2 wall is system-contract-only (rc.8 READS the DM
+# contract fine — the probe passed); the REAL wall was testnet's move to
+# PROTOCOL v15, which kills every rc.8 documentCREATE (id-derivation
+# change) — solved scoped with the vendored 5.1.1 compressed module for
+# the DM writes only.
+#
+# STATUS 2026-12-15 (F68, same day): THE WALL RESOLVED APP-WIDE — the
+# lib/dm/v15-sdk.ts bridge now carries ALL testnet document writes
+# (stateTransitionService create/update/delete = posts/likes/follows/
+# bookmarks/profiles) + the DPNS availability/register pair + the
+# registrar's DPNS step; the live matrix proved ONLY the document family
+# dead (identity/credit/token/withdrawal ops all pass on rc.8); MAINNET
+# (v14) untouched 1:1. Messages ALSO joined the MOBILE footer (the
+# desktop sidebar carried it since F67). See AGENTS.md F68 for the full
+# matrix + the production e2e record.
 
 **The mission:** implement DMs in the WEB app (1:1 + groups) on the
 same on-chain engine the MOBILE app just shipped (DM v5), so the owner
@@ -156,6 +166,34 @@ session for it; do NOT attempt DMs through a broken reader).
   WIF-only session needs the ENCRYPTION + AUTH WIFs loaded
   (Settings → Keys / the unlock banner). Surface this in the empty
   state.
+- **THE POST-REFRESH UX — THE WIF-FIRST MODEL (the owner's correction
+  2026-12-15: "WE DO NOT HAVE A SEED PHRASE — individual private keys,
+  activated individually"; live-proven end-to-end the same day)**: a
+  page refresh wipes the in-memory key material BY DESIGN (the F57b
+  memory-only model). The recovery for an individual-keys user:
+  (1) reconnect on /connect with ANY registered private key (the
+  Private Key tab — the identity is auto-discovered, no id, no phrase);
+  (2) /messages' dialog now routes PER STATUS: "Activate Encryption
+  Key" → /settings?section=keys (the F68 deep link) — add each needed
+  key's WIF there (the Key Manager validates + material-matches every
+  one against the identity's registered keys); a session that wants a
+  NEW registered key with no phrase uses /identity (F64 generates a
+  fresh RANDOM key and shows its WIF once — THE ONLY backup, copy it);
+  (3) SET THE UNLOCK PASSWORD on the banner ONCE — the vault wraps the
+  whole activated key set, so every future reload is ONE password and
+  every key comes back. DMs need exactly TWO keys in-session: the
+  ENCRYPTION key (encrypt/decrypt) + an AUTH CRITICAL|HIGH key (signs
+  the on-chain message document — the connect-submitted WIF counts).
+  LIVE-PROVEN: WIF-only login → activate the enc WIF → SEND #1 → vault
+  password → full reload → ONE password unlock → SEND #2 — both stamps
+  decrypt on both sides, zero page errors.
+  (A recovery-phrase session — if the user HAS one — derives
+  everything automatically; the phrase is ONLY genuinely required for
+  the seed-derived wallet FEATURES: the Transparent/Shielded receive
+  addresses, the shielded balance — NOT for DMs or social writes.)
+- **Navigation** (the owner's live question): the Messages entry = the
+  DESKTOP left sidebar (between Wallet and Notifications) AND the MOBILE
+  bottom footer (F68; grid-cols-5). The page is withAuth-gated.
 
 ## 7. "View the message I sent from another identity"
 

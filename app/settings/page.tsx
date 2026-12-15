@@ -59,6 +59,17 @@ function SettingsPage() {
     const { theme, setTheme } = useTheme()
     const [activeSection, setActiveSection] = useState<SettingsSection>('main')
 
+    /* F68 — the deep link: /settings?section=keys lands directly on a
+     * section (the /messages missing-key dialog routes here so the user
+     * does not have to hunt for the Keys section). */
+    useEffect(() => {
+        if (typeof window === 'undefined') return
+        const wanted = new URLSearchParams(window.location.search).get('section')
+        if (wanted && settingsSections.some((s) => s.id === wanted)) {
+            setActiveSection(wanted as SettingsSection)
+        }
+    }, [])
+
     /* F57b — the KEY MANAGER state (Settings → Keys). */
     const [keysData, setKeysData] = useState<{ registered: RegisteredKeyInfo[]; loaded: Map<number, SessionKeyEntry> } | null>(null)
     const [keysLoading, setKeysLoading] = useState(false)

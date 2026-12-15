@@ -1,15 +1,19 @@
-# THE DM SESSION CONTINUATION HANDOFF (2026-12-15, MID-WORK)
-# — READ THIS FIRST when the context resumes
+# THE DM SESSION HANDOFF (2026-12-15) — CLOSED
+# (was the mid-work continuation doc; the session COMPLETED the same day)
 
 **The mission (the owner's words):** "i received a DM from our
 ../evonext-mobile wallet — i want to be able to engage with THIS
 application. please review their work and begin the orchestration of
 one-on-one and group DMs."
 
-**The session CONTINUES after the context compaction — the work below is
-mid-flight, not finished.** The permanent record is AGENTS.md F67; the
-original plan doc is docs/HANDOFF-dms-web.md (§5 of it is now ANSWERED —
-see below). This file is the operational continuation state.
+**SESSION CLOSED 2026-12-15 — ALL GATES GREEN, DEPLOYED, PRODUCTION-
+VERIFIED.** The permanent record is AGENTS.md F67 (the feature) + F68
+(the follow-up mission: the same v15 wall resolved app-wide — the
+lib/dm/v15-sdk.ts bridge this session built was extended to carry ALL
+testnet document writes + the DPNS pair; see AGENTS F68 for the live
+matrix). The original plan doc is docs/HANDOFF-dms-web.md. The sections
+below are the historical continuation state, kept for the operational
+detail (the gotchas, the probe recipes, the e2e findings).
 
 ---
 
@@ -27,6 +31,10 @@ see below). This file is the operational continuation state.
   firstFreeStreamSlot; the dedupes).
 - `lib/dm/v15-sdk.ts` — the LAZY (dynamic-import) 5.1.1 write SDK:
   `getV15Sdk()` + `v15CreateDocument` / `v15ReplaceDocument`.
+  [F68 same-day: extended with `v15DeleteDocument` + the DPNS pair +
+  the `system.createdAt` pass-through — now the APP-WIDE testnet write
+  bridge (stateTransitionService + dpns-service + registrar-manager all
+  route through it); AGENTS F68.]
 - `lib/dash-wasm-v15/` — evo-sdk.module.js (15MB compressed, byte-identical
   to the mobile's), wasm_sdk.d.ts (the raw types),
   evo-sdk.module.d.ts (the module declaration + the EvoSDK wrapper types).
