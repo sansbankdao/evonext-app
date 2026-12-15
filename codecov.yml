@@ -1,0 +1,46 @@
+# codecov.yml
+#
+# Coverage policy for evonext-app. The vitest coverage config
+# (vitest.config.ts → coverage.include) fixes the denominator to the
+# product code only — lib/**, app/**, components/**, contexts/** —
+# with the vendored wasm SDK dist (lib/dash-wasm/**) EXCLUDED: it is
+# generated glue that cannot be tested effectively and drags the
+# average down without representing product risk (the owner's call,
+# 2026-12-14).
+#
+# No hard gate yet — informational until a floor stabilizes.
+
+coverage:
+  precision: 2
+  round: down
+  range: '40...100'
+
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 0%
+        informational: true
+    patch:
+      default:
+        target: auto
+        threshold: 0%
+        informational: true
+
+ignore:
+  # Mirrors the vitest coverage excludes (kept in both places so the
+  # codecov dashboard computes the same denominator as the CLI report).
+  - 'lib/dash-wasm/**'
+  - 'lib/types.ts'
+  - 'lib/shielded/poseidon-constants.ts'
+  - 'scripts/**'
+  - 'functions/**'
+  - 'test/**'
+  - 'playwright.config.ts'
+  - 'vitest.config.ts'
+  - 'next.config.js'
+
+comment:
+  layout: 'reach, diff, flags, files'
+  behavior: default
+  require_changes: false

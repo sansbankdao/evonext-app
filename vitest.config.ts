@@ -22,5 +22,24 @@ export default defineConfig({
         // can exceed 30s wall time under full parallel load alongside the other
         // suites (the 30s->60s bump mirrors the earlier 10s->60s hook bump).
         testTimeout: 60000,
+        coverage: {
+            provider: 'v8',
+            // The honest denominator: OUR product code only.
+            include: ['lib/**', 'app/**', 'components/**', 'contexts/**'],
+            exclude: [
+                // The vendored wasm SDK dist (owner directive: exclude what
+                // cannot be tested effectively — the glue drags the average
+                // down without representing product risk).
+                'lib/dash-wasm/**',
+                // Type-only + generated modules.
+                'lib/types.ts',
+                'lib/shielded/poseidon-constants.ts',
+                // Build/deploy/config glue.
+                'scripts/**',
+                'functions/**',
+            ],
+            // (vitest 5: the file set is include/exclude-driven; the old
+            // `all: true` flag no longer exists in CoverageOptions.)
+        },
     },
 })

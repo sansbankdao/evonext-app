@@ -1,0 +1,59 @@
+# .github/workflows/ci.yml
+#
+# Continuous integration for evonext-app: the full unit suite with
+# coverage, uploaded to Codecov (https://app.codecov.io/gh/
+# sansbankdao/evonext-app). The heavy NEXT BUILD deliberately does NOT
+# run here — production deploys are Cloudflare Pages git builds
+# (framework preset None, `npm run build`, output `out`); this job is
+# the TEST + COVERAGE gate only.
+#
+# Node 24 (.nvmrc) + pnpm 11.21.0 (packageManager field — corepack).
+# The suite needs no network beyond the install (the wasm is vendored;
+# all chain/network surfaces are mocked in the unit tests).
+
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        # Reads the packageManager field from package.json.
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm exec tsc --noEmit
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests with coverage
+        run: pnpm test:coverage
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: coverage/lcov.info
+          fail_ci_if_error: false
+          # For a public repo the upload can work tokenless once the repo
+          # is activated at app.codecov.io; set the CODECOV_TOKEN secret
+          # to make it authoritative.
+          token: ${{ secrets.CODECOV_TOKEN }}

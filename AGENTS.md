@@ -5479,3 +5479,81 @@ ADD contract incl. the signer WIF set + auto-ACTIVATION, the disable
 contract + every refusal, the WIF-only-master keystore path, the
 idx-walk) · build 37/37 pages (36 + /identity) with the wasm strip ·
 playwright 2/2 (dedicated :3999) · deployed + prod-verified below.
+
+## F65 — COVERAGE made honest + the CODECOV pipeline + the social-service
+## test gap closed (2026-12-14, commit follows)
+
+The owner's directives: (1) exclude what cannot be tested effectively
+from the coverage report; (2) close the social-service test gap; (3)
+set up Codecov for evonext-app.
+
+**(a) THE COVERAGE CONFIG (vitest.config.ts → test.coverage)**: the
+denominator is now OUR product code only — `include: lib/**, app/**,
+components/**, contexts/**`, with the vendored wasm SDK dist
+(`lib/dash-wasm/**`), type-only modules (lib/types.ts), the generated
+poseidon constants, scripts/ and functions/ EXCLUDED. GOTCHAs hit: the
+`coverage` block lives INSIDE `test` (a sibling key = tsc TS2769 and
+vitest silently runs with DEFAULTS while printing "Coverage enabled");
+vitest 5 REMOVED the `all: true` flag (TS2769 'all' does not exist in
+CoverageOptions). The report only PRINTS on a green run.
+
+**(b) THE SOCIAL-SERVICE SUITES (6 new files, +48 tests)**:
+like/follow/bookmark/profile/dpns/notification — the cheap-mock pattern
+(wasm-sdk-service + compat get_documents + stateTransitionService +
+dash-platform-client mocked; the REAL BaseDocumentService exercised).
+Pinned contracts: the like parent fetch 'post'-first-'reply'-fallback +
+postOwnerId payload (F26x); the postAndOwner/followers index query
+shapes (base58 STRING clauses + matching orderBy); profile's
+FULL-REPLACE merge + the empty-field DELETION (F26h) + createProfile's
+avatarData-ignore; dpns's HOMOGLYPH normalization ('evonextolivia' →
+'ev0next011v1a') + the parent-first clause order (F57g) + records
+.identity as a SCALAR; notification's self-exclusion + the read cursor +
+newest-first sort. Test-side gotchas pinned in comments: setup.ts's wasm
+mock exports ONLY {default, init} → every re-exported class
+(PlatformVersion…) is MISSING from a spread `importOriginal` of compat —
+stub them; cacheManager.clear() takes the CACHE NAME ('profiles') — a
+bare clear() clears NOTHING; the dpns availability fallback SWALLOWS
+resolve errors → total failure reports AVAILABLE (the fail-closed
+intention only covers outer throws — pinned as the ACTUAL behavior);
+fetchUserInteractions' MY-POSTS query is NOT catch-wrapped → it
+propagates (documented), unlike the mention-candidates query.
+
+**(c) CODECOV**: `.github/workflows/ci.yml` (NEW — the repo's FIRST
+GitHub Actions workflow): push/PR → pnpm 11.21.0 (corepack) + Node 24
+(.nvmrc) → frozen install → tsc → lint → `pnpm test:coverage` →
+codecov/codecov-action@v4 upload (token optional for the public repo;
+`CODECOV_TOKEN` secret when set). NO next build in CI (Cloudflare Pages
+git-builds own the deploy; this job is the test+coverage gate).
+`codecov.yml` (NEW): informational status (no gate yet), precision 2,
+the SAME excludes as vitest (the dashboard computes the CLI's
+denominator). `@vitest/coverage-v8@5.1.0` committed as a devDep (the
+pre-existing test:coverage script previously had NO provider — it could
+never run). The `test:coverage` script EXCLUDES session-unlock from the
+instrumented run (its scrypt/mock interplay DEADLOCKS under v8
+instrumentation at 60s AND 180s — NOT a load flake; it stays in the
+plain suite where it is green).
+
+**(d) THE HONEST BASELINE (pre-F65, 41 files/409 tests)**: all-loaded
+19.44% statements / 17.84% lines; lib/ 64.87%; lib/shielded 80.57% —
+dragged down by the vendored glue (compat 8.5%, wasm_sdk.js 7.5%); the
+social services were the lib-side gap (notification 0.8%, like 2.6%,
+profile 3.1%, follow 4%, bookmark 5.3%, dpns 18.9%); UI (app/ +
+components/ + contexts/) = ZERO (absent from the report entirely).
+The F65 numbers (with the honest denominator + the new suites) land in
+the post-push Codecov dashboard — the first authoritative report.
+
+**(e) OWNER MANUAL STEP**: activate the repo at
+https://app.codecov.io/gh/sansbankdao/evonext-app/new (the /new page —
+their codecov account); optionally add the CODECOV_TOKEN repo secret
+after activation (Settings → Secrets → Actions) to make uploads
+authoritative. The CI upload runs on every push either way once the
+repo is activated.
+
+**(f) VM/CI ops facts this session**: the sansbank VM (4-core) runs a
+full tsc in 9-15 min and the instrumented full suite in ~25 min — run
+gates SEQUENTIALLY there; `pgrep -f` from an ssh command MATCHES ITS
+OWN COMMAND LINE (false "alive" — check `ps aux` output instead);
+`pkill -f "vitest"` inside an ssh command KILLS THE SSH ITSELF (exit
+255 — match something narrower or use a pidfile); the earlier stray-scp
+lesson: scp with a bare `dir/` destination FLATTENS — always the FULL
+destination path (test/unit/lib/, not test/unit/).
