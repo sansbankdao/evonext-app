@@ -123,3 +123,23 @@ the vaults consistent).
   parameter — the signature is `(fn, arg, options)`.
 - Toast text can false-match ("…still registered on-chain" on the
   Deactivate toast) — wait for the refreshed TABLE state instead.
+
+---
+
+## 7. Addendum (2026-12-14, post-launch commits `2120f95`–`1c7eca0`)
+
+- **WIF-only MASTER sessions can ADD keys** (the owner's live-hit): the
+  protocol only requires master-signs-update + new-key-self-signs — seed
+  derivation was a wallet convention, not a chain rule. With no phrase
+  in the session, new keys generate as FRESH RANDOM WIFs
+  (`AddedKey.fromSeed === false`) and the just-added panel shows the
+  MANDATORY red back-up warning (the phrase does NOT back these — the
+  WIF is the only copy besides the browser's key vault). The master
+  signer resolves from the phrase → the keystore → **the LEGACY
+  connect-submitted `pk_<identityId>` slot** (the live bug: the resolver
+  originally missed the legacy slot and refused valid master sessions).
+- **Page order** (the owner's final word): key LIST first → the KEY DESC
+  explainer card → the registration form.
+- **The scroll rule** (`d2d1964`): every page MUST supply its own
+  `h-screen overflow-y-scroll` main column — the root layout's
+  `<body>` is `h-screen overflow-y-hidden` (see AGENTS F64 d-bis).

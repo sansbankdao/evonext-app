@@ -21,8 +21,15 @@ history of this file (see log below for commit hashes) — keep only load-bearin
 
 - `tsc --noEmit` -> 0
 - `pnpm lint` (`eslint .`) -> 0 errors, 0 warnings
-- `pnpm test:run` -> 8 files, 167 tests passed (F28b); live e2e tests under `test/e2e/`
+- `pnpm test:run` -> 47 files, 468 tests passed; live e2e tests under `test/e2e/`
   are EXCLUDED from this suite (vitest.config.ts excludes `**/e2e/**`)
+- `pnpm test:coverage` -> 31.15% statements / 31.12% lines (the honest product-code
+  denominator: lib/** + app/** + components/** + contexts/**, the vendored
+  `lib/dash-wasm/**` EXCLUDED — F65; session-unlock excluded from the
+  INSTRUMENTED run only: its scrypt/mock interplay deadlocks under v8
+  instrumentation, green in the plain suite)
+- CI: `.github/workflows/ci.yml` (the repo's first GitHub Actions workflow) —
+  tsc + lint + coverage -> Codecov (codecov.yml, informational status)
 - `pnpm build` -> exit 0, 35/35 pages + 2 route handlers, `out/_headers` + 20MB wasm emitted
 - `playwright test --project=chromium` -> 2 passed (serves `./out` via `test/static-server.mjs`)
 
