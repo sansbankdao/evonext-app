@@ -1,0 +1,209 @@
+<!-- docs/HANDOFF-dms-web.md -->
+
+# THE WEB DM v5 HANDOFF — one-on-one + group DMs in evonext-app
+# (written 2026-12-14, after the owner's live testnet success)
+
+**The mission:** implement DMs in the WEB app (1:1 + groups) on the
+same on-chain engine the MOBILE app just shipped (DM v5), so the owner
+can view, in the browser, the messages they sent from another identity.
+
+**The owner's live proof this session:** they added an ENCRYPTION key to
+their identity through the web's F64 Identity Manager
+(`/identity` — "THE ENCRYPTION ADDED SUCCESSFULLY! AND IT UNLOCKED DMS"),
+then sent a DM. An identity WITHOUT a registered ENCRYPTION key can
+neither send nor receive DMs — the whole flow keys off it.
+
+---
+
+## 1. The authoritative references (READ IN THIS ORDER)
+
+1. **The mobile engine (COPY THIS FILE — it IS the spec)**:
+   `/Workspace/sansbank/evonext-mobile/src/lib/dm/v5.ts` (873 lines) —
+   the byte-faithful port of yapr's `lib/dm/` (yappr master 8ab44f7),
+   §-annotated against the protocol design doc
+   (**yapr repo `docs/DM_V5.md`** — the yapr repo is NOT on this host;
+   the §-references inside v5.ts are the local spec). The web can adopt
+   this file NEAR-VERBATIM: the mobile's only deltas are noble-lib
+   choices, and the web ALREADY SHIPS all three (`@noble/ciphers`,
+   `@noble/curves`, `@noble/hashes` — all 2.4.0 in package.json).
+2. **The mobile service layer (the op surface to port)**:
+   `/Workspace/sansbank/evonext-mobile/src/services/DmV5Service.ts`
+   (1,184 lines) — poll/scan/send/groups + the local cache model.
+3. **The mobile session records** (their repo):
+   - `docs/HANDOFF-session-2026-12-14-sdk-dmkeys-dashqt.md` — the SDK
+     5.1.1 bump + the missing-key UX directives (§2 below).
+   - `AGENTS.md` → "DM v5 (2026-12-13, commit 89510d0)".
+   - `src/screens/ChatScreen.tsx` + `src/screens/CommunityCenterScreen.tsx`
+     (the UX shapes) + `src/config/platformContracts.ts` (the registry).
+
+## 2. The contract + the doc types
+
+- **Contract (testnet): `B99itHbjKjqms59TDU7AV5wJ7vBqLL3vup4n5XyrajEd`**
+  (the registered `dm` contract, swapped from the v3 `J7MP9YU1…`).
+  **Mainnet: NOT deployed** (the registry carries `dm: null`).
+- **Four document types**: `dmInvite`, `dmMessage`, `dmGroupDoc`,
+  `dmSelfState`.
+- The engine is **network-aware + identity-scoped**: one context per
+  `{identityId, network}`; the self-state doc is per-identity.
+
+## 3. The protocol at a glance (from v5.ts — the §-map)
+
+- **kdf**: `HKDF-SHA256(ikm, salt="yappr/dm/v5", info=label\0||fields)`,
+  32 bytes; `weekOf(ms) = floor(ms / 604_800_000)`.
+- **keys (§4.2–4.4)**: 1:1 = ECDH + both identity ids mixed →
+  `{gid(10B), key}`; groups = owner-side `deriveGroupId(selfRoot, n)`
+  + `deriveGroupSecret(ownerEncPriv, gid)` → base/ratchet/epoch keys
+  (`ratchetKey(prev, b, r)` — forward secrecy), `keyCheck` 8B.
+- **padding/seal (§4.5)**: `FIELD_MAX = 5120`, message size classes
+  128…4096; `sealPadded/openPadded` = AES-256-GCM.
+- **invite (§5.1)**: first contact = a `dmInvite` doc; bucketed by the
+  RECIPIENT id (`bucketFor`), `MAX_BUCKET_LEVEL = 2`; the recipient
+  scans their own buckets; `isInviteForMe` proves it via ECDH check
+  (EPK 33B, check 16B) — the sender is NOT in the clear.
+- **streams (§6.1)**: per-SENDER weekly streams; slot `(w, j)`;
+  `tag(16B) = messageTag(streamKey, w, j)` is the on-chain INDEX — the
+  recipient queries `['tag','in',[…]]` pages of 100 and advances the
+  cursor only on hits (§6.3 DRAIN). `prev` back-links (12B) chain the
+  slots. `MessageType`: TEXT 0x01, LEAVE 0x02, GRANT 0x05.
+  `directOwnerId()` = the all-zero identity id (1:1 "owner").
+- **groups (§5.2–5.4, §6.2, §6.4)**: roster + keyring `dmGroupDoc`s by
+  10-byte handle (`rosterHandle(gid)`, `keyringHandle(gid, b)`); member
+  slots (32B, 8..128 slots), ≤100 members, `MAX_EPOCH_LOG 16`;
+  **add = roster replace THEN grant; remove = keyring THEN roster**;
+  grants travel as 0x05 messages on the owner's 1:1 stream with the
+  member.
+- **self-state (§5.5)**: ONE encrypted `dmSelfState` doc per identity —
+  the cross-device state (directs, groups, blocks, settings, read
+  cursors), sealed to `deriveSelfRoot(encPriv)`, split across up to 3
+  fields; loaded on boot, saved on change.
+- **mobile v1 documented skips** (parity decisions, keep or port):
+  deletion sweep/retention (§5.6), blockFollow inheritance, §9 full
+  rescan recovery, §6.3 full epoch-log walk.
+
+## 4. The service contract (port `DmV5Service` → the web)
+
+- **Context**: `setMyContext({identityId, encWif, signWif, signKeyId})`
+  — the ENCRYPTION WIF (message crypto + self-state) and an
+  AUTHENTICATION CRITICAL|HIGH WIF (document signatures, via the proven
+  `stateTransitionService.createDocument` path).
+- **Key derivations (web parity ALREADY EXISTS)**: the standard layout
+  `m/9'/{5|1}'/5'/0'/{idx}'/{n}` — n=4 ENCRYPTION/MEDIUM
+  (ECDSA_SECP256K1 raw), n=1/2 AUTH CRITICAL/HIGH. The web's
+  `lib/wallet-manager.ts` derives these; the F64 `lib/identity-keys.ts`
+  + `lib/session-keys-store.ts` resolve in-session WIFs
+  (`getSessionWifForPurpose`) for WIF-only sessions.
+- **`peerEncryptionKey(identityId)`**: the peer's REGISTERED ENCRYPTION
+  public key = the identity's publicKeys entry with
+  `type === 0 (ECDSA_SECP256K1) && purpose === 1 (ENCRYPTION)` — the
+  33-byte COMPRESSED key. On the web, `normalizeKeyDetails` already
+  surfaces this (`rawKeyHex`, F57g) — reuse the identity read ladder.
+- **poll() = single-flight**: `scanInvites` (dmInvite buckets) +
+  `pollGroups` (roster/keyring docs + grants) + `pollStreams`
+  (the tag-'in' queries). Run on inbox mount / a timer / after a send.
+- **Local cache** (mobile: AsyncStorage → web: localStorage, keyed
+  `dmv5:{network}:{identityId}`): the sealed self-state, `streamCur`
+  (per-streamKey newest {w,j}), `threads` (last 200 decrypted messages
+  per gid — PLAINTEXT, same as the mobile's AsyncStorage; a product
+  call to revisit), `ownedGroups`, `memberRosters`. The in-memory keys
+  NEVER persist (the F57 model).
+- **Ops**: `getOrCreateConversation` (invite + keys), `sendMessage` /
+  `sendGroupMessage` (j = cursor+1 on the sender's stream),
+  `createGroup` / `addGroupMember` / `removeGroupMember`, `markAsRead`,
+  `getConversations`, `getMessages`.
+
+## 5. THE #1 RISK — the web's wasm SDK vs the format-v2 drive
+
+The mobile PROVED (their 2026-12-14 handoff §1): **rc.8-era SDKs
+hard-reject `DataContractInSerializationFormat` v2** ("allowed Range
+{min:0,max:1}, found: 2") at proof verification — they had to bump
+`@dashevo/evo-sdk` rc.8 → **5.1.1** on-device. **The web still ships
+the vendored wasm-sdk `5.0.0-rc.8` (`lib/dash-wasm/`)** — the same
+class of reader.
+
+**FIRST TASK of the new session**: live-probe the web's rc.8 against
+the DM contract on testnet — `getDataContract('B99itHbj…')` + one
+`getDocuments` per type. If it hard-rejects v2, the web needs the
+**wasm-sdk 5.1.1 swap FIRST** (an F22/F27o-class migration: the whole
+`lib/dash-wasm/` dist + `compat.ts` surface re-verified — budget a
+session for it; do NOT attempt DMs through a broken reader).
+
+## 6. The UI plan (the web surfaces)
+
+- **`app/messages/page.tsx` EXISTS but is a 359-line Vue-era MOCK**
+  (hardcoded conversations) — rebuild it as the DM home: the
+  conversation list (directs + groups from the self-state + the
+  unread/last-message), a chat view (the thread), New Chat (username
+  via the F57g dpns ladder or raw identity id), New Group
+  (owner flow). `withAuth` + the sidebar shell + the
+  `h-screen overflow-y-scroll` main column (the F64 scroll rule).
+- **The missing-key UX (owner directives, from the mobile handoff)**:
+  a send against a missing ENCRYPTION key = a **bottom-sheet-equivalent
+  dialog, NEVER a toast**, EXPLICIT about whose key is missing:
+  OURS → "Your identity needs an encryption key" + **Add Encryption
+  Key → `/identity`** (the F64 manager does this TODAY, live-proven);
+  THEIRS → "You CANNOT communicate with this identity until an
+  ENCRYPTION key is added to it — only that identity's owner can" +
+  View Identity (read-only) + Close.
+- **Session requirements**: a phrase session derives BOTH keys; a
+  WIF-only session needs the ENCRYPTION + AUTH WIFs loaded
+  (Settings → Keys / the unlock banner). Surface this in the empty
+  state.
+
+## 7. "View the message I sent from another identity"
+
+The 1:1 conversation is ONE gid (sorted id pair → ECDH), and the
+stream scan queries BOTH senders (`wantFor(..., senders: [me, peer])`).
+So: **log in AS the sending identity on the web** (its ENCRYPTION key
+in-session), open the conversation with the recipient — the engine
+decrypts the outbound messages exactly like the inbound ones. No
+special "sent items" surface exists or is needed; the thread IS the
+history. (The message the owner sent post-key-add is already on-chain
+in the DM contract's streams — the web will render it as soon as the
+engine + the contract read work.)
+
+## 8. Gotchas pinned (from this repo's records — all apply)
+
+- **Byte-array query encoding**: the mobile sends the tag values as
+  **base64** through its bridge (`bytesToBase64`). The web's compat
+  `get_documents` JSON-stringifies where clauses; identifier fields
+  take base58 STRINGS (F26n) but `tag` is byteArray16 — **pin the exact
+  accepted encoding with a live probe before building the query layer**
+  (the F51a probe pattern), or the sync silently returns nothing.
+- The wasm-glue-before-load class (F56d/F63b): every wasm-touching
+  entry point guards on engine readiness.
+- The documentCreate path = the proven
+  `stateTransitionService.createDocument` (CRITICAL|HIGH AUTH key).
+- The DM docs carry BINARY fields (body/tag/epk/check/roster/keyring) —
+  the F26n "not an array of bytes" class: construct via the wasm
+  documentCreate with the SDK-accepted binary field form (probe first).
+- Testnet block times are irregular — the post-verify poll pattern
+  (F57h) for every write; the invite/stream reads are eventually
+  consistent by design.
+- `dpnsNormalizeLabel` homoglyphs (F57g: o→0, i→1, l→1) for username
+  lookups in New Chat.
+
+## 9. The verification bar (the F51b/F54 standard — live on testnet)
+
+1. The rc.8-vs-v2 probe (§5) — the gate for everything.
+2. 1:1: identity A ↔ B, both with ENCRYPTION keys (add via
+   `/identity`), BOTH directions, decrypted on both sides.
+3. **The interop proof**: a message sent from the MOBILE app must
+   decrypt in the WEB app and vice versa (the same contract, byte-
+   identical engine — this is the strongest possible test).
+4. Groups: create (owner) → add member → group message → remove member
+   (the ordering: add = roster THEN grant; remove = keyring THEN
+   roster).
+5. The owner's actual sent message: logged in as the sending identity,
+   the thread shows it.
+6. Gates: tsc 0 · eslint 0 · the suite green + the new DM suites ·
+   build on the sansbank VM · deploy + live verify.
+
+## 10. Scope notes
+
+- Keep the mobile's v1 skips unless the owner asks (retention sweep,
+  blockFollow, §9 rescan).
+- Mainnet DMs: BLOCKED on the contract's mainnet deployment (the
+  registry's `dm: null`) — not a web task.
+- The message cache's plaintext-in-localStorage parity with mobile is
+  a deliberate v1 call — flag it in the UI copy ("history is stored in
+  this browser").

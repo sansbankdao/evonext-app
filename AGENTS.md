@@ -5564,3 +5564,28 @@ OWN COMMAND LINE (false "alive" — check `ps aux` output instead);
 255 — match something narrower or use a pidfile); the earlier stray-scp
 lesson: scp with a bare `dir/` destination FLATTENS — always the FULL
 destination path (test/unit/lib/, not test/unit/).
+
+## F66 — the DM HANDOFF written for the next session (2026-12-14)
+
+The owner live-tested the mobile DM v5 flow after adding an ENCRYPTION
+key through OUR /identity manager ("THE ENCRYPTION ADDED SUCCESSFULLY!
+AND IT UNLOCKED DMS") and directed a FULL HANDOFF for implementing
+1:1 + GROUP DMs on the WEB. **docs/HANDOFF-dms-web.md (NEW)** — read
+it FIRST next session. The load-bearing facts: the mobile ported
+yappr's DM v5 engine byte-faithfully
+(evonext-mobile src/lib/dm/v5.ts — 873 lines, copyable near-verbatim;
+the web already ships @noble/{ciphers,curves,hashes} 2.4.0), on the
+testnet contract `B99itHbjKjqms59TDU7AV5wJ7vBqLL3vup4n5XyrajEd`
+(doc types dmInvite/dmMessage/dmGroupDoc/dmSelfState; mainnet NOT
+deployed); the service layer = evonext-mobile
+src/services/DmV5Service.ts (the op surface to port); the identities
+key the whole flow off a REGISTERED ENCRYPTION key (purpose 1,
+ECDSA_SECP256K1, the 33-byte raw key — an identity without one cannot
+DM at all; OUR /identity adds it, live-proven). **THE #1 RISK: the
+mobile PROVED rc.8-era SDKs hard-reject the drive's DataContract
+format v2** ("allowed Range {min:0,max:1}, found: 2") and had to bump
+evo-sdk to 5.1.1 — THE WEB STILL SHIPS wasm-sdk 5.0.0-rc.8; the first
+task of the DM session is the rc.8-vs-contract probe, and a v2 wall =
+the wasm-sdk 5.1.1 swap FIRST (an F22/F27o-class session). Also the
+byte-array tag query encoding (base64 vs base58) must be probed before
+the query layer is built.
