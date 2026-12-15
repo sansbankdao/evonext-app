@@ -167,10 +167,9 @@ function IdentityKeysPage() {
     /* ---------------- The on-chain ADD ---------------- */
     const handleAddKey = async () => {
         if (!user?.identityId) return
-        if (!hasMnemonic()) {
-            showErrorToast('Adding keys derives them from your recovery phrase — reconnect with the phrase first.')
-            return
-        }
+        /* NO phrase gate here: a WIF-only MASTER session adds keys too
+         * (the lib resolves the master from the phrase / keystore / the
+         * legacy connect slot, or throws its honest actionable error). */
         setBusyMessage('Adding your new key…')
         try {
             const added = await addIdentityKeys({
