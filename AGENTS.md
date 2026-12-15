@@ -5708,3 +5708,16 @@ one). PROBE GOTCHAS added this pass: (1) Node probes need
 hooks — the e2e's STATIC imports hoist above the shim and skip them;
 a DYNAMIC import runs the init AFTER the shim and hits the no-op need);
 (2) a fresh-reader verify must POLL-LOOP (the one-slot-per-poll drain).
+**(h) DEPLOYED + LIVE-VERIFIED**: commit `9ca950b` pushed → the Pages
+git-build pipeline deployed it → https://testnet.evonext.app/messages =
+200 with the served page chunk `page-a6d78dcb6edd1575.js` carrying the
+DM UI ('Write a message…'). The owner's live test remains: log in as
+the identity that received the RPSLS DM
+(sender `518fVUssWSb7gDp1WRekFkLKENwhkyGt21d9Xxa7cgqL` =
+RPSLSGameEngineTester — the invite + 1 message on-chain) → /messages →
+the conversation appears (the incremental drain fills the thread one
+message per 15s poll) → reply. THE FOLLOW-UPS (future sessions): the
+full rc.8→5.1.1 swap (ALL testnet writes are still v15-dead app-wide —
+posts/profiles/likes included); the DPNS wasm-fallback '_k' error
+(production works via the proxy ladder); the group UX polish
+(notifications for new DMs, the unread badges' live update).

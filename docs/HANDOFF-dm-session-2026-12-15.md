@@ -67,7 +67,9 @@ see below). This file is the operational continuation state.
    independent Node readback DECRYPTED the stamp on BOTH sides** (EcbX +
    the F38 recipient, 8 messages each, zero page errors). Fresh readers
    catch up ONE SLOT PER POLL (§6.3 mobile-parity) — poll-loop in probes.
-5. ~~Commit + push~~ — see the session log for the final commit hash.
+5. ~~Commit + push~~ ✓ **commit `9ca950b`** pushed → the Pages
+   git-build DEPLOYED it → **https://testnet.evonext.app/messages = 200**,
+   the served chunk `page-a6d78dcb6edd1575.js` carries the DM UI.
 6. **The owner's live test remains**: log in AS THE IDENTITY THAT
    RECEIVED the RPSLS DM (sender
    `518fVUssWSb7gDp1WRekFkLKENwhkyGt21d9Xxa7cgqL` = RPSLSGameEngineTester
