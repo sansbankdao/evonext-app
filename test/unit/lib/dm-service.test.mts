@@ -6,9 +6,17 @@
 // full group lifecycle) and the crypto layer is pinned by
 // dm-v5-crypto.test.mts — this file pins the wire-adjacent constants.
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import bs58 from 'bs58'
-import { createdAtToMs } from '@/lib/dm/dm-service'
+import { createdAtToMs, DmService } from '@/lib/dm/dm-service'
+
+/* F68c: the lost-key rotation pin — peers must address the first ACTIVE
+ * encryption key (a DISABLED first key is skipped). The mocked SDK shape
+ * mirrors getIdentity().publicKeys with a disabledAt marker. */
+const peerIdentity: { value: any } = { value: null }
+vi.mock('@/lib/services/wasm-sdk-service', () => ({
+    getWasmSdk: async () => ({ getIdentity: async () => peerIdentity.value }),
+}))
 import { DM_CONTRACT_ID_TESTNET, DM_CONTRACT_ID_MAINNET } from '@/lib/constants'
 import { bytesToBase64, base64ToBytes, wifToPrivateKey } from '@/lib/dm/bytes'
 
@@ -44,5 +52,35 @@ describe('the bytes helpers (the DM wire encodings)', () => {
         ]))
         expect(wifToPrivateKey(wif)).toHaveLength(32)
         expect(wifToPrivateKey(wif)).toEqual(new Uint8Array(32).fill(7))
+    })
+})
+
+describe('peerEncryptionKey skips DISABLED keys (the F68c rotation rule)', () => {
+    it('addresses the first ACTIVE encryption key after a lost-key rotation', async () => {
+        const DEAD = '11'.repeat(33) // the lost/disabled first ENCRYPTION key
+        const LIVE = '22'.repeat(33) // the freshly-registered replacement
+        peerIdentity.value = {
+            publicKeys: [
+                { keyType: 'ECDSA_SECP256K1', purpose: 'ENCRYPTION', data: DEAD, disabledAt: 1797286119739n },
+                { keyType: 'ECDSA_SECP256K1', purpose: 'ENCRYPTION', data: LIVE },
+            ],
+        }
+        const svc = new DmService()
+        const key = await svc.peerEncryptionKey('FaqnHo1ryh4ohRzYkC6Hxs1Xv6ieZcBVjvZgJ7JUdfi8')
+        expect(key).not.toBeNull()
+        expect(Buffer.from(key!).toString('hex')).toBe(LIVE)
+    })
+    it('still returns the first key when nothing is disabled (the normal case)', async () => {
+        const FIRST = '33'.repeat(33)
+        const SECOND = '44'.repeat(33)
+        peerIdentity.value = {
+            publicKeys: [
+                { keyType: 'ECDSA_SECP256K1', purpose: 'ENCRYPTION', data: FIRST },
+                { keyType: 'ECDSA_SECP256K1', purpose: 'ENCRYPTION', data: SECOND },
+            ],
+        }
+        const svc = new DmService()
+        const key = await svc.peerEncryptionKey('FaqnHo1ryh4ohRzYkC6Hxs1Xv6ieZcBVjvZgJ7JUdfi8')
+        expect(Buffer.from(key!).toString('hex')).toBe(FIRST)
     })
 })

@@ -359,10 +359,14 @@ export class DmService {
         return v5.deriveDirectKeys(encPriv, peerPub, bs58.decode(this.ctx.identityId), bs58.decode(peerB58))
     }
 
-    /** An identity's FIRST registered ENCRYPTION public key (purpose 1,
-     * ECDSA_SECP256K1 — the 33-byte compressed key), cached. Mobile
-     * parity: the first match in publicKeys order, disabled keys not
-     * filtered (identical behavior on both clients is the interop rule). */
+    /** An identity's first ACTIVE ENCRYPTION public key (purpose 1,
+     * ECDSA_SECP256K1 — the 33-byte compressed key), cached. F68c: DISABLED
+     * keys are now SKIPPED — the lost-key rotation (disable the first enc
+     * key + register a new one) only works if peers address the survivor.
+     * Divergence note: mobile's v5.ts find() still picks the first match
+     * without a disabled filter — filed with their team; addressing a
+     * disabled key can never be decrypted by a rotated recipient, so the
+     * filter is the strictly-safer direction for senders on both clients. */
     async peerEncryptionKey(identityId: string): Promise<Uint8Array | null> {
         const cached = this.encryptionKeyCache.get(identityId)
         if (cached) return cached
@@ -379,10 +383,12 @@ export class DmService {
                 keyTypeNumber: p.keyTypeNumber ?? p.getType?.(),
                 purpose: p.purpose ?? p.getPurpose?.(),
                 data: p.data ?? p.getData?.(),
+                disabledAt: p.disabledAt ?? p.getDisabledAt?.(),
             })
             const enc = publicKeys.map(pick).find((p: any) =>
                 (p.keyType === 'ECDSA_SECP256K1' || p.keyTypeNumber === 0 || p.keyType === 0)
-                && (p.purpose === 1 || p.purpose === 'ENCRYPTION'))
+                && (p.purpose === 1 || p.purpose === 'ENCRYPTION')
+                && !isDisabled(p))
             if (!enc?.data) return null
             const bytes = this.bytesFrom(enc.data)
             if (!bytes || bytes.length !== 33) return null
