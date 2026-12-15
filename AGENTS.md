@@ -5462,6 +5462,16 @@ KeyIcon) + a banner on Settings → Keys.
   sansbank VM (127.0.0.1:2223, node 24.20.0, 4 cores) carried every
   gate + the live probes.
 
+**(d-bis) THE SCROLL GOTCHA (owner live-hit, fixed same day, commit
+`d2d1964`)**: the ROOT LAYOUT's <body> is `h-screen overflow-y-hidden`
+(app/layout.tsx:88) — the VIEWPORT never scrolls; EVERY page must supply
+its OWN scroll container (`h-screen overflow-y-scroll` on the main
+column — the profile/notifications/explore pattern; the gifts page even
+documents it at :92). /identity shipped without one → the owner could
+NOT scroll at all. Diagnosed live: body computed overflow hidden +
+scrollY stuck at 0. New pages: always copy the `h-screen
+overflow-y-scroll` column.
+
 **(e) Gates**: tsc 0 · eslint clean on every touched file · **407/407
 (41 files** — +24 identity-keys tests: the normalization shapes, the
 disable rules, keyId assignment, the illegal-pair pre-refusal, the full
