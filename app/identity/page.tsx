@@ -253,7 +253,10 @@ function IdentityKeysPage() {
     return (
         <div className="min-h-screen flex bg-gray-50 dark:bg-gray-950">
             <Sidebar />
-            <div className="flex-1 min-w-0 py-20 px-4 md:px-8">
+            {/* h-screen overflow-y-scroll is REQUIRED here: the root layout's
+             * <body> is h-screen overflow-y-hidden (each page supplies its own
+             * scroll container — the profile/notifications/explore pattern). */}
+            <div className="flex-1 min-w-0 py-20 px-4 md:px-8 h-screen overflow-y-scroll">
                 <main className="max-w-[600px] mx-auto space-y-6">
                     {/* Header */}
                     <div className="flex items-start justify-between gap-3">
