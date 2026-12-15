@@ -2,6 +2,14 @@
 
 # THE WEB DM v5 HANDOFF — one-on-one + group DMs in evonext-app
 # (written 2026-12-14, after the owner's live testnet success)
+#
+# STATUS 2026-12-15 (the F67 session): IMPLEMENTED + LIVE-VERIFIED —
+# see AGENTS.md F67 + docs/HANDOFF-dm-session-2026-12-15.md (the
+# continuation state). §5 below is ANSWERED: the format-v2 wall is
+# system-contract-only (rc.8 READS the DM contract fine — the probe
+# passed); the REAL wall was testnet's move to PROTOCOL v15, which kills
+# every rc.8 documentCREATE (id-derivation change) — solved scoped with
+# the vendored 5.1.1 compressed module for the DM writes only.
 
 **The mission:** implement DMs in the WEB app (1:1 + groups) on the
 same on-chain engine the MOBILE app just shipped (DM v5), so the owner

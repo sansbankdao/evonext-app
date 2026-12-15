@@ -33,6 +33,13 @@ export const DUSD_CONTRACT_ID_TESTNET = '3oTHkj8nqn82QkZRHkmUmNBX696nzE1rg1fwPRp
 export const DUSD_DECIMALS = 6
 export const DUSD_USD_VALUE = 1.00
 
+/* Yappr DM v5 Contract — 1:1 + group direct messages
+ * (dmInvite / dmMessage / dmGroupDoc / dmSelfState; the mobile app ships the
+ * same engine on the same contract — docs/HANDOFF-dms-web.md).
+ * Mainnet: NOT deployed (the mobile registry carries dm: null). */
+export const DM_CONTRACT_ID_TESTNET = 'B99itHbjKjqms59TDU7AV5wJ7vBqLL3vup4n5XyrajEd'
+export const DM_CONTRACT_ID_MAINNET = '' // not registered on mainnet yet
+
 /* SANS Contract IDs */
 // NOTE: Platform official staking token
 export const SANS_CONTRACT_ID_MAINNET = 'AxAYWyXV6mrm8Sq7vc7wEM18wtL8a8rgj64SM3SDmzsB' // SANS on Mainnet

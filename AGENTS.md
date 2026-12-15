@@ -21,7 +21,7 @@ history of this file (see log below for commit hashes) — keep only load-bearin
 
 - `tsc --noEmit` -> 0
 - `pnpm lint` (`eslint .`) -> 0 errors, 0 warnings
-- `pnpm test:run` -> 47 files, 468 tests passed; live e2e tests under `test/e2e/`
+- `pnpm test:run` -> 49 files, 487 tests passed (F67: +2 DM suites, +19); live e2e tests under `test/e2e/`
   are EXCLUDED from this suite (vitest.config.ts excludes `**/e2e/**`)
 - `pnpm test:coverage` -> 31.15% statements / 31.12% lines (the honest product-code
   denominator: lib/** + app/** + components/** + contexts/**, the vendored
@@ -5589,3 +5589,122 @@ task of the DM session is the rc.8-vs-contract probe, and a v2 wall =
 the wasm-sdk 5.1.1 swap FIRST (an F22/F27o-class session). Also the
 byte-array tag query encoding (base64 vs base58) must be probed before
 the query layer is built.
+
+## F67 — DM v5 SHIPPED (engine + service + v15 write path + the messages
+## UI), LIVE-VERIFIED end-to-end on testnet; THE TESTNET V15 WALL found +
+## scoped-solved; gates PARTIALLY done — SEE docs/HANDOFF-dm-session-2026-12-15.md (2026-12-15, IN FLIGHT)
+
+The owner's directive: "i received a DM from our ../evonext-mobile wallet —
+i want to be able to engage with THIS application". Executed per
+docs/HANDOFF-dms-web.md. THE CONTINUATION HANDOFF (the next context reads
+it FIRST): **docs/HANDOFF-dm-session-2026-12-15.md** — the exact mid-work
+state, the remaining gates, the command recipes, every session gotcha.
+
+**(a) THE PROBE VERDICT (scratch-dm-probe.mts, live)**: rc.8 READS the DM
+contract fine (the F66 format-v2 fear was system-contract-only) — indexes
+pinned: dmInvite bucketTime [bucket,$createdAt]; dmMessage tag UNIQUE;
+dmGroupDoc ownerHandle [$ownerId,handle]; dmSelfState owner UNIQUE.
+Tag WHERE values = base64 strings (hex also accepted; base58/arrays
+REJECTED). The drive caps every query at 100 rows (the mobile's limit-500
+invite scan would fail — the web paginates). $createdAt is CLIENT-SET on
+this chain: yapr's web SDK writes SECONDS, the mobile/JS SDKs write MS —
+the DM contract carries ms; the web normalizes reads (createdAtToMs) and
+sets createdAt = BigInt(Date.now()) EXPLICITLY on every create.
+
+**(b) THE TESTNET V15 WALL (the session's big discovery)**: testnet moved
+to PROTOCOL v15 (drive/dapi 5.1.0-rc.1) and v15 changed the document-id
+derivation — EVERY rc.8-era documentCreate now dies at consensus with
+"Invalid document transition id X, expected Y" (live-proven across nonces
+0-12 + explicit-nonce forms). READS are unaffected (a v14 reader reads
+v15 data fine — the DM reads + the whole app's read surface work). THIS
+BREAKS ALL TESTNET WRITES APP-WIDE (posts/profiles/likes too — a
+pre-existing condition this session exposed, NOT caused by it); mainnet
+(v14 drive 5.0.3) writes are unaffected. THE SCOPED FIX SHIPPED HERE: the
+vendored @dashevo/wasm-sdk 5.1.1 COMPRESSED module
+(lib/dash-wasm-v15/evo-sdk.module.js — BYTE-IDENTICAL to the mobile's
+assets/wasm copy, cmp-verified; wasm GZIPPED-BASE64 EMBEDDED → no asset
+serving, a 15MB lazy webpack chunk under the Pages limit) used ONLY by the
+DM writes (lib/dm/v15-sdk.ts, lazy dynamic import). The full rc.8→5.1.1
+swap stays its own session. 5.1.1 WRITE RULES (live-proven): binary
+properties MUST be Uint8Array (base64 strings → JsonSchemaError "is not
+of type 'array'"); the raw documentCreate does NOT auto-set $createdAt;
+init = EvoSDK.testnetTrusted({}).connect() + getWasmSdkConnected() (the
+mobile's exact sequence; the wrapper's default version pin = 14 and
+writes land on the v15 drive); the create can FAIL CLIENT-SIDE while the
+doc LANDS ("state transition outcome is unconfirmed: a node accepted
+it…" — the F57h class: the DM send path re-probes the tag slot and
+advances on a taken read).
+
+**(c) WHAT SHIPPED**: lib/dm/v5.ts (the byte-faithful engine port; only
+the noble 2.4.0 .js subpaths differ); lib/dm/bytes.ts; lib/dm/dm-service.ts
+(the DmV5Service port — localStorage cache `dmv5:{network}:{identityId}`,
+the 100-cap pagination, createdAtToMs, the session-aware context resolver
+resolveDmContext: keystore ENCRYPTION WIF → the phrase-derived standard
+n=4 slot → the F64 extended slots 6..20, MATERIALLY VERIFIED against the
+identity's FIRST registered ENCRYPTION key — the key peers address; the
+derivation path is `m/9'/{coin}'/5'/0'/{idx}'/{n}'` — SEVEN segments);
+lib/dm/v15-sdk.ts (the write SDK + v15CreateDocument/v15ReplaceDocument
+with the signing-key material match); lib/constants.ts (DM_CONTRACT_ID_*
+— the 32-byte rule pinned by test); app/messages/page.tsx (the FULL
+rebuild: conversation list + thread + New Chat (the F57g dpns ladder +
+homoglyphs) + New Group, the OURS/THEIRS missing-key DIALOGS (never
+toasts — the owner directive), the poll loop (mount + 15s + after send),
+the F57k session events, the plaintext-cache note); the Messages sidebar
+entry (logged-in); lib/services/state-transition-service.ts gained an
+additive options.system.createdAt param (the DM path itself now writes
+through v15-sdk). Tests: dm-v5-crypto.test.mts (the mobile's KAT port,
+14) + dm-service.test.mts (5).
+
+**(d) THE LIVE E2E (scratch-dm-e2e.mts, sansbank VM, EcbX ↔ the F38
+identity FaqnHo1ryh4ohRzYkC6Hxs1Xv6ieZcBVjvZgJ7JUdfi8 — BOTH have
+derivable standard n=4 ENCRYPTION keys; 8Yj6Vu does NOT — its enc key
+derives from no mnemonic we hold, pre-F24-era)**: 1:1 BOTH DIRECTIONS
+(send + reply decrypted on both sides, cross-run history accumulation
+with correct ordering); the message $createdAt ms VERIFIED on-chain;
+GROUP: create → grant join (roster decrypts, member list correct) →
+two-way group messaging → addGroupMember (roster rev 2 on-chain) →
+removeGroupMember (keyring b=1 on-chain; the member-side removal
+application was racy in the window — non-blocking, the on-chain state
+verified). The owner's actual DM (sent TODAY by
+518fVUssWSb7gDp1WRekFkLKENwhkyGt21d9Xxa7cgqL = RPSLSGameEngineTester,
+invite + 1 message on-chain) decrypts through THEIR session in the
+product — my engine-level verification covers the mechanism.
+
+**(e) LIVE-HIT BUGS FIXED (all in the port, worth remembering)**:
+(1) resetCache on setMyContext — the cache object bled across identity
+swaps and, via mergeStates, poisoned the chain self-state (a phantom
+SELF-direct appeared; + the load-time self-direct sanity filter);
+(2) the hex bytesFrom branch — the rc.8 class getter exposes type-0 key
+data as 66-char HEX which atob "decodes" into garbage (hex must be
+checked BEFORE base64); (3) the successful self-state create never
+recorded selfDocId → the next persist died on the owner-UNIQUE index
+(a mobile-port bug fixed here); (4) group senderIds dedupe (the roster
+includes the owner → duplicate tags → the drive rejects the whole IN
+query); (5) firstFreeStreamSlot — ALWAYS probe the tag frontier before
+sending (the cursor may be absent/partial; the tag index is UNIQUE).
+
+**(g) GATES — ALL GREEN (the final state)**: tsc 0 · eslint clean on
+every changed file (the v15-sdk lazy-import edit = the 15MB module became
+its OWN lazy webpack chunk, 14,992,968 bytes, `1738.424f57ca38013511.js`
+— the messages page chunk stays 53KB) · the FULL unit suite 487/487
+(49 files) · the build green (the rc.8 wasm strip + _routes.json intact;
+the v15 chunk needs NO Function — plain JS under the limit) · playwright
+2/2 (:3999) · **THE BROWSER E2E** (headless chromium, the local out/,
+the REAL UI): login (the F39 phrase) → the Messages sidebar link (SPA
+nav — a goto would wipe the in-memory keys) → the F38 conversation
+rendered (the id-prefix label locally: the DPNS proxy is CORS-blocked
+on localhost and the wasm fallback errored '_k' — on production the
+proxy path resolves the names) → the thread (the incremental drain:
+a fresh reader catches up ONE slot per poll — the §6.3 mobile-parity
+walk; do NOT expect the full history instantly) → **SENT a message
+through the real UI → rendered, and the INDEPENDENT NODE READBACK
+(the engine's own chain path, a fresh process per side) DECRYPTED THE
+UI-SENT STAMP ON BOTH SIDES** — EcbX AND the F38 recipient, 8 messages
+each, 'ui e2e 1797313510065' present both sides → ZERO page errors.
+The mine-attribution is the UI's `senderId === identityId` comparison
+(the DmMessage type carries NO mine field — probe scripts must not read
+one). PROBE GOTCHAS added this pass: (1) Node probes need
+`globalThis.addEventListener = () => {}` too (secure-storage's unload
+hooks — the e2e's STATIC imports hoist above the shim and skip them;
+a DYNAMIC import runs the init AFTER the shim and hits the no-op need);
+(2) a fresh-reader verify must POLL-LOOP (the one-slot-per-poll drain).

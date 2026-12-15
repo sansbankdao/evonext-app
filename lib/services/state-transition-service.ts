@@ -140,12 +140,20 @@ class StateTransitionService {
 
     /**
      * Create a document
+     *
+     * `options.system` sets document system fields EXPLICITLY. The DM v5
+     * engine needs this: `$createdAt` is CLIENT-SET on this chain and the
+     * units differ per writer (the mobile's evo-sdk 5.1.1 writes
+     * MILLISECONDS — every DM doc on the testnet contract is ms-valued;
+     * this rc.8 SDK's implicit default is seconds). Cross-device DM parity
+     * requires the web to write ms too (docs/HANDOFF-dms-web.md §8).
      */
     async createDocument(
         contractId: string,
         documentType: string,
         ownerId: string,
-        documentData: any
+        documentData: any,
+        options?: { system?: { createdAt?: bigint } }
     ): Promise<StateTransitionResult> {
         try {
             const sdk = await getWasmSdk()
@@ -175,6 +183,10 @@ class StateTransitionService {
                 ownerId,
                 entropy,
             })
+
+            if (options?.system?.createdAt !== undefined) {
+                document.createdAt = options.system.createdAt
+            }
 
             await sdk.documentCreate({ document, identityKey, signer })
 

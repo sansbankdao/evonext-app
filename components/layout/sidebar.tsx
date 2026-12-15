@@ -8,6 +8,7 @@ import {
     ArrowRightOnRectangleIcon,
     BellIcon,
     BookmarkSquareIcon,
+    ChatBubbleLeftRightIcon,
     Cog6ToothIcon,
     EllipsisHorizontalIcon,
     EnvelopeIcon,
@@ -27,6 +28,7 @@ import {
 import {
     BellIcon as BellIconSolid,
     BookmarkSquareIcon as BookmarkSquareIconSolid,
+    ChatBubbleLeftRightIcon as ChatBubbleLeftRightIconSolid,
     EnvelopeIcon as EnvelopeIconSolid,
     HashtagIcon as HashtagIconSolid,
     HomeIcon as HomeIconSolid,
@@ -66,6 +68,10 @@ const getNavigation = (isLoggedIn: boolean) => {
         { name: 'Explore', href: '/explore', icon: MagnifyingGlassIcon, activeIcon: SearchIconSolid },
         { name: 'Mini Apps', href: '/apps', icon: Squares2X2Icon, activeIcon: Squares2X2IconSolid },
         { name: 'Wallet', href: '/wallet', icon: WalletIcon, activeIcon: WalletIconSolid },
+        /* F66 — DM v5: the MESSAGES page (1:1 + group DMs on the Yappr DM
+         * contract, the mobile-parity engine — docs/HANDOFF-dms-web.md).
+         * Logged-in only: the page is withAuth-gated. */
+        { name: 'Messages', href: '/messages', icon: ChatBubbleLeftRightIcon, activeIcon: ChatBubbleLeftRightIconSolid },
         /* F61 — the long-standing queue item: the notifications PAGE has
          * existed since F26z but was reachable only by URL. The entry is
          * LOGGED-IN ONLY — the page is withAuth-gated (a logged-out click
