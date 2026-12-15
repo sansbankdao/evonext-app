@@ -20,6 +20,8 @@ const fakes = vi.hoisted(() => ({
     getDpnsUsernames: vi.fn(),
     getDocuments: vi.fn(),
     proxyFirst: vi.fn(),
+    v15IsNameAvailable: vi.fn(async () => true),
+    v15RegisterName: vi.fn(async () => ({})),
 }))
 
 vi.mock('@/lib/services/wasm-sdk-service', () => ({
@@ -39,6 +41,22 @@ vi.mock('@/lib/dash-wasm/compat', async (importOriginal) => {
 
 vi.mock('@/lib/dapi-proxy', () => ({
     fetchDocumentsProxyFirst: (...args: unknown[]) => fakes.proxyFirst(...(args as [])),
+}))
+
+/* F68 — the testnet v15 write routing: the DPNS availability check and
+ * the registration go through the vendored 5.1.1 bridge on testnet (the
+ * format-v2 + document-id walls killed the rc.8 pair there). The mainnet
+ * branch (the rc.8 native pair 1:1) is pinned in
+ * test/unit/lib/v15-write-routing.test.mts. */
+vi.mock('@/lib/network', () => ({
+    getNetwork: () => 'testnet',
+}))
+vi.mock('@/lib/dm/v15-sdk', () => ({
+    v15DpnsIsNameAvailable: (...args: unknown[]) => fakes.v15IsNameAvailable(...(args as [])),
+    v15DpnsRegisterName: (...args: unknown[]) => fakes.v15RegisterName(...(args as [])),
+    v15CreateDocument: vi.fn(),
+    v15ReplaceDocument: vi.fn(),
+    v15DeleteDocument: vi.fn(),
 }))
 
 Object.defineProperty(globalThis, 'window', {
@@ -129,13 +147,15 @@ describe('dpnsService.resolveUsername', () => {
 })
 
 describe('dpnsService.isUsernameAvailable', () => {
-    it('uses the native availability check', async () => {
-        fakes.isNameAvailable.mockResolvedValue(true)
+    it('uses the V15 availability check on testnet (the F68 routing — the rc.8 native read is format-v2-dead there)', async () => {
+        fakes.v15IsNameAvailable.mockResolvedValueOnce(true)
         expect(await dpnsService.isUsernameAvailable('freename')).toBe(true)
-        expect(fakes.isNameAvailable).toHaveBeenCalledWith(fakes.sdk, 'freename')
+        expect(fakes.v15IsNameAvailable).toHaveBeenCalledWith('testnet', 'freename')
+        expect(fakes.isNameAvailable).not.toHaveBeenCalled()
     })
 
-    it('falls back to resolveIdentity when the native check fails', async () => {
+    it('falls back to resolveIdentity when the v15 check fails', async () => {
+        fakes.v15IsNameAvailable.mockRejectedValueOnce(new Error('v15 read failed'))
         fakes.resolveName.mockResolvedValue({ identity_id: 'ID-TAKEN' })
         expect(await dpnsService.isUsernameAvailable('takenname')).toBe(false)
     })

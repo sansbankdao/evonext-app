@@ -11,6 +11,7 @@ import {
 } from '../dash-wasm/compat'
 import { DPNS_CONTRACT_ID, DPNS_DOCUMENT_TYPE } from '../constants'
 import { getNetwork } from '../network'
+import { v15DpnsRegisterName, v15DpnsIsNameAvailable } from '../dm/v15-sdk'
 
 interface DpnsDocument {
     $id: string;
@@ -366,14 +367,27 @@ class DpnsService {
         try {
             const normalizedUsername = username.toLowerCase().replace('.dash', '');
 
-            // Try native availability check first (more efficient)
-            try {
-                const sdk = await getWasmSdk();
-                const isAvailable = await dpns_is_name_available(sdk, normalizedUsername);
+            // Try native availability check first (more efficient).
+            /* F68 — on TESTNET (protocol v15) rc.8 cannot read the format-v2
+             * DPNS system contract at all (hard-reject at proof verification)
+             * and the old fallback degrades to "taken" whenever the proxy
+             * ladder is flaky — a FREE name would block registration. Testnet
+             * asks the v15 bridge instead; mainnet keeps the rc.8 native read. */
+            if (getNetwork() !== 'mainnet') {
+                try {
+                    return await v15DpnsIsNameAvailable('testnet', normalizedUsername);
+                } catch (error) {
+                    console.warn('DPNS: v15 availability check failed, trying identity resolution:', error);
+                }
+            } else {
+                try {
+                    const sdk = await getWasmSdk();
+                    const isAvailable = await dpns_is_name_available(sdk, normalizedUsername);
 
-                return isAvailable;
-            } catch (error) {
-                console.warn('DPNS: Native availability check failed, trying identity resolution:', error);
+                    return isAvailable;
+                } catch (error) {
+                    console.warn('DPNS: Native availability check failed, trying identity resolution:', error);
+                }
             }
 
             // Fallback: Check by trying to resolve identity
@@ -524,7 +538,34 @@ class DpnsService {
                 console.warn(`Username ${label} is contested and will require masternode voting`);
             }
 
-            // Check availability
+            // Check availability + register.
+            /* F68 — on TESTNET (protocol v15) BOTH the rc.8 availability read
+             * (the format-v2 system-contract proof wall) and the rc.8
+             * dpns_register_name (the preorder + domain documents hit the
+             * dead v14 document-id derivation) are consensus-dead — the
+             * whole pair routes through the v15 bridge there. Mainnet
+             * (v14) keeps the rc.8 path 1:1. */
+            if (getNetwork() !== 'mainnet') {
+                const isAvailable = await v15DpnsIsNameAvailable('testnet', label);
+
+                if (!isAvailable) {
+                    throw new Error(`Username ${label} is already taken`);
+                }
+
+                const result = await v15DpnsRegisterName(
+                    'testnet',
+                    label,
+                    identityId,
+                    publicKeyId,
+                    privateKeyWif,
+                    onPreorderSuccess || null
+                );
+
+                this.clearCache(undefined, identityId);
+
+                return result;
+            }
+
             const sdk = await getWasmSdk();
             const isAvailable = await dpns_is_name_available(sdk, label);
 

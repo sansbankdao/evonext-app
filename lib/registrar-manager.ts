@@ -14,6 +14,7 @@ import {
     dpns_register_name,
 } from '@/lib/dash-wasm/compat'
 import { getPrivateKeys } from './wallet-manager'
+import { v15DpnsRegisterName } from './dm/v15-sdk'
  // @ts-ignore
 import { hash160 } from '@nexajs/crypto'
  // @ts-ignore
@@ -282,16 +283,23 @@ console.error('REGISTRAR (identity create failed)', error)
 
     /* Request username registration. */
     progress('Registering your username...')
+    /* F68 — on TESTNET (protocol v15) the rc.8 dpns_register_name is
+     * consensus-dead TWICE: the preorder + domain documents carry the
+     * dead v14 document-id derivation AND the DPNS system contract now
+     * serializes format v2 which rc.8 cannot proof-verify at all (the
+     * mobile's 2026-12-14 wall). Route through the vendored 5.1.1
+     * bridge there; MAINNET (v14) keeps the rc.8 op 1:1. */
     let usernameResult: any
     try {
-        usernameResult = await dpns_register_name(
-            sdk,
-            _username,
-            creationIdentity,   // Use the identity ID from authentication
-            1,                  // Key ID 1 => AUTH (CRITICAL)
-            actualPrivateKey,   // Use the actual private key
-            // Callback for preorder success
-            (preorderInfo: any) => {
+        usernameResult = _currentNetwork === 'mainnet'
+            ? await dpns_register_name(
+                sdk,
+                _username,
+                creationIdentity,   // Use the identity ID from authentication
+                1,                  // Key ID 1 => AUTH (CRITICAL)
+                actualPrivateKey,   // Use the actual private key
+                // Callback for preorder success
+                (preorderInfo: any) => {
 // console.log('PRE-ORDER SUCCESSFUL', preorderInfo)
 
                 // Show preorder info in a temporary notification
@@ -299,6 +307,14 @@ console.error('REGISTRAR (identity create failed)', error)
 // console.log('PRE-ORDER MESSAGE', preorderMsg)
             }
         )
+            : await v15DpnsRegisterName(
+                'testnet',
+                _username,
+                creationIdentity,   // The identity ID from the just-created identity
+                1,                  // Key ID 1 => AUTH (CRITICAL)
+                actualPrivateKey,   // The actual private key
+                null,
+            )
     } catch (error: any) {
 console.error('REGISTRAR (username registration failed)', error)
         throw new Error(

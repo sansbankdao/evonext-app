@@ -1,5 +1,7 @@
 /* Import modules. */
 import { getWasmSdk } from './wasm-sdk-service'
+import { getNetwork } from '../network'
+import { v15CreateDocument, v15ReplaceDocument, v15DeleteDocument } from '../dm/v15-sdk'
 import { wait_for_state_transition_result } from '../dash-wasm/compat'
 import type { WasmSdk } from '../dash-wasm/compat'
 import {
@@ -156,6 +158,27 @@ class StateTransitionService {
         options?: { system?: { createdAt?: bigint } }
     ): Promise<StateTransitionResult> {
         try {
+            /* F68 — TESTNET PROTOCOL v15: every rc.8 documentCreate is
+             * consensus-dead there ("Invalid document transition id X,
+             * expected Y" — live-proven 2026-12-15 through THIS exact
+             * method on the Yappr contract; v15 changed the document-id
+             * derivation). Testnet writes route through the vendored
+             * evo-sdk 5.1.1 bridge (the same artifact the mobile ships);
+             * MAINNET (still v14) keeps the live-proven rc.8 path 1:1.
+             * The bridge resolves the signing key via the same keystore →
+             * pk_ chain as this.getPrivateKey and sets $createdAt in the
+             * chain's ms convention (the caller's system.createdAt pin
+             * flows through). */
+            if (getNetwork() !== 'mainnet') {
+                const r = await v15CreateDocument(
+                    'testnet', contractId, documentType, ownerId, documentData,
+                    options?.system ? { createdAt: options.system.createdAt } : undefined,
+                )
+                return r.success
+                    ? { success: true, document: r.document }
+                    : { success: false, error: r.error || 'Unknown error' }
+            }
+
             const sdk = await getWasmSdk()
             const privateKey = await this.getPrivateKey(ownerId)
             const entropy = this.generateEntropyBytes()
@@ -223,6 +246,17 @@ class StateTransitionService {
         revision: number
     ): Promise<StateTransitionResult> {
         try {
+            /* F68 — the testnet v15 route (see createDocument): the replace
+             * transition carries the same dead rc.8 id derivation. */
+            if (getNetwork() !== 'mainnet') {
+                const r = await v15ReplaceDocument(
+                    'testnet', contractId, documentType, documentId, ownerId, documentData, revision,
+                )
+                return r.success
+                    ? { success: true, document: r.document }
+                    : { success: false, error: r.error || 'Unknown error' }
+            }
+
             const sdk = await getWasmSdk()
             const privateKey = await this.getPrivateKey(ownerId)
 
@@ -284,6 +318,17 @@ class StateTransitionService {
         ownerId: string
     ): Promise<StateTransitionResult> {
         try {
+            /* F68 — the testnet v15 route (see createDocument): the delete
+             * transition carries the same dead rc.8 id derivation. */
+            if (getNetwork() !== 'mainnet') {
+                const r = await v15DeleteDocument(
+                    'testnet', contractId, documentType, documentId, ownerId,
+                )
+                return r.success
+                    ? { success: true }
+                    : { success: false, error: r.error || 'Unknown error' }
+            }
+
             const sdk = await getWasmSdk()
             const privateKey = await this.getPrivateKey(ownerId)
 

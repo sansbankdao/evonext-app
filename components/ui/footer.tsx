@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import {
+    ChatBubbleLeftRightIcon,
     GiftIcon,
     MagnifyingGlassIcon,
     RssIcon,
@@ -16,7 +17,7 @@ export function Footer() {
 
     if (user) {
         return (
-            <footer className="absolute bottom-0 z-20 w-full h-[45px] grid grid-cols-4 md:hidden gap-0.5 justify-between bg-slate-950 border border-t-stone-700 overflow-hidden">
+            <footer className="absolute bottom-0 z-20 w-full h-[45px] grid grid-cols-5 md:hidden gap-0.5 justify-between bg-slate-950 border border-t-stone-700 overflow-hidden">
                 <Link href="/posts" className="group w-full flex flex-col justify-center items-center bg-stone-700 hover:bg-stone-200">
                     <RssIcon className="mt-0.5 h-5 text-fuchsia-100 font-bold text-lg tracking-wider uppercase group-hover:text-fuchsia-900" />
                     <span className="uppercase text-xs font-medium text-fuchsia-300 tracking-wider group-hover:text-fuchsia-900">
@@ -49,6 +50,16 @@ export function Footer() {
                     <WalletIcon className="mt-0.5 h-5 text-fuchsia-100 font-bold text-lg tracking-wider uppercase group-hover:text-fuchsia-900" />
                     <span className="uppercase text-xs font-medium text-fuchsia-300 tracking-wider group-hover:text-fuchsia-900">
                         Wallet
+                    </span>
+                </Link>
+
+                {/* F67 — DM v5: Messages in the MOBILE footer too (the
+                 * desktop sidebar already carries it; the page is
+                 * withAuth-gated and this footer renders logged-in only). */}
+                <Link href="/messages" className="group w-full flex flex-col justify-center items-center bg-stone-700 hover:bg-stone-200">
+                    <ChatBubbleLeftRightIcon className="mt-0.5 h-5 text-fuchsia-100 font-bold text-lg tracking-wider uppercase group-hover:text-fuchsia-900" />
+                    <span className="uppercase text-xs font-medium text-fuchsia-300 tracking-wider group-hover:text-fuchsia-900">
+                        Messages
                     </span>
                 </Link>
             </footer>

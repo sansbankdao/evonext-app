@@ -1,8 +1,16 @@
 // lib/dm/v15-sdk.ts
 //
-// The DM v5 WRITE SDK — the vendored @dashevo/wasm-sdk 5.1.1 raw dist
-// (lib/dash-wasm-v15/, protocol-v15-aware), used ONLY for the DM
-// service's document writes.
+// The TESTNET v15 WRITE SDK — the vendored @dashevo/evo-sdk 5.1.1
+// compressed module (lib/dash-wasm-v15/, protocol-v15-aware). F68
+// (2026-12-15, live-proven) routes EVERY testnet document write through
+// this bridge: the social writes (stateTransitionService), the DPNS
+// registration pair (the registrar + claim flows) AND the DM service.
+// The live-probed matrix: rc.8 documentCreate/Replace/Delete + DPNS are
+// DEAD on the v15 drive ("Invalid document transition id X, expected Y"
+// on any contract; DPNS additionally hit the system-contract format-v2
+// proof-verification wall) while identityCreate/Update/TopUp,
+// identityCreditTransfer, tokenTransfer and identityCreditWithdrawal
+// all still pass through rc.8 — so ONLY the document + DPNS writes fork.
 //
 // WHY A PARALLEL SDK (2026-12-15, live-proven): the testnet drive moved
 // to protocol v15 (drive 5.1.0-rc.1) and v15 CHANGED the document-id
@@ -175,6 +183,10 @@ export async function v15CreateDocument(
     documentType: string,
     ownerId: string,
     properties: Record<string, unknown>,
+    /* F68: the caller's explicit system fields (the DM engine's ms $createdAt
+     * pin). Unset = now in ms — the chain convention (every Yappr post
+     * $createdAt on testnet is ms-valued, live-probed). */
+    system?: { createdAt?: bigint },
 ): Promise<V15WriteResult> {
     try {
         const sdk = await getV15Sdk()
@@ -194,7 +206,7 @@ export async function v15CreateDocument(
             ownerId,
             entropy,
         })
-        document.createdAt = BigInt(Date.now())
+        document.createdAt = system?.createdAt ?? BigInt(Date.now())
         await sdk.documentCreate({ document, identityKey, signer })
         return { success: true, document: document.toJSON(m.PlatformVersion.current()) }
     } catch (error: any) {
@@ -232,4 +244,86 @@ export async function v15ReplaceDocument(
     } catch (error: any) {
         return { success: false, error: error?.message || String(error) }
     }
+}
+
+/**
+ * F68 — Delete a document through the v15 SDK (the unlikes/unfollows/
+ * bookmark-removals/profile-deletes). Live-proven 2026-12-15: the probe
+ * post's delete landed on the v15 drive through the exact shape below.
+ */
+export async function v15DeleteDocument(
+    network: 'mainnet' | 'testnet',
+    contractId: string,
+    documentType: string,
+    documentId: string,
+    ownerId: string,
+): Promise<V15WriteResult> {
+    try {
+        const sdk = await getV15Sdk()
+        const { identityKey, signer } = await resolveSigningMaterial(sdk, ownerId, network)
+        await sdk.documentDelete({
+            document: {
+                id: documentId,
+                ownerId,
+                dataContractId: contractId,
+                documentTypeName: documentType,
+            },
+            identityKey,
+            signer,
+        })
+        return { success: true }
+    } catch (error: any) {
+        return { success: false, error: error?.message || String(error) }
+    }
+}
+
+/**
+ * F68 — Register a DPNS username through the v15 SDK (the module's own
+ * high-level op: preorder + domain documents, both with the v15 id
+ * derivation). rc.8's dpnsRegisterName is DEAD on testnet twice over:
+ * the format-v2 system-contract proof wall AND the document-id wall.
+ * The options shape is the compat wrapper's 1:1 (the callers unchanged).
+ */
+export async function v15DpnsRegisterName(
+    network: 'mainnet' | 'testnet',
+    label: string,
+    identityId: string,
+    publicKeyId: number,
+    privateKeyWif: string,
+    preorderCallback?: (() => void) | null,
+): Promise<any> {
+    const sdk = await getV15Sdk()
+    const identity: any = await sdk.getIdentity(identityId)
+    if (!identity) {
+        throw new Error(`Identity not found: ${identityId}`)
+    }
+    const identityKey = (identity as any).getPublicKeyById?.(publicKeyId)
+    if (!identityKey) {
+        throw new Error(`Identity public key not found: ${publicKeyId}`)
+    }
+    const m = await loadV15Module()
+    const signer = new m.IdentitySigner()
+    signer.addKeyFromWif(privateKeyWif)
+    return sdk.dpnsRegisterName({
+        label,
+        identity,
+        identityKey,
+        signer,
+        ...(preorderCallback ? { preorderCallback } : {}),
+    })
+}
+
+/**
+ * F68 — DPNS name availability through the v15 SDK. rc.8's
+ * dpnsIsNameAvailable reads the format-v2 DPNS system contract and
+ * hard-fails on testnet v15; the old fallback (resolve-then-guess)
+ * degrades to "taken" whenever the proxy ladder is flaky — a free name
+ * would show as unavailable and block the registration UX.
+ */
+export async function v15DpnsIsNameAvailable(
+    _network: 'mainnet' | 'testnet',
+    label: string,
+): Promise<boolean> {
+    const sdk = await getV15Sdk()
+    return sdk.dpnsIsNameAvailable(label)
 }

@@ -5565,6 +5565,101 @@ OWN COMMAND LINE (false "alive" — check `ps aux` output instead);
 lesson: scp with a bare `dir/` destination FLATTENS — always the FULL
 destination path (test/unit/lib/, not test/unit/).
 
+## F68 — THE V15 WRITE WALL RESOLVED APP-WIDE: the live matrix, the testnet document/DPNS writes forked to the 5.1.1 bridge; mainnet untouched (2026-12-15)
+
+The owner's directive: "the full rc.8→5.1.1 swap — testnet's v15 move broke ALL rc.8-era writes app-wide; only the DM writes were fixed scoped. RESOLVE ALL ISSUES; refer to ../evonext-mobile for guidance."
+
+**(a) THE LIVE MATRIX (scratch-f68-probe.mts, the REAL product paths, testnet protocol 15)**: the
+F67 handoff's "ALL writes are v15-dead" claim was OVERSTATED — the wall is the
+DOCUMENT family only:
+- **DEAD via rc.8**: documentCreate ("Invalid document transition id X, expected
+  Y" — live-proven through stateTransitionService on the Yappr contract), the
+  replace/delete (same id derivation), and DPNS register (twice over: the
+  document-id wall + the format-v2 system-contract proof wall — the mobile's
+  2026-12-14 §1; rc.8 also cannot READ the DPNS contract, so the availability
+  check degraded to "taken" on a flaky proxy).
+- **ALIVE via rc.8** (live-proven again NOW, real values): sendCredit
+  (identityCreditTransfer +1M EXACT), sendToken, identityUpdate (add+disable a
+  throwaway key), withdrawToCore (100M + the 204,156,020 consensus fee EXACT —
+  the withdrawal doc lands fine through the wasm's internal path).
+- **The fix path**: the vendored 5.1.1 module writes the OLD Yappr contract
+  (format 0) fine — a probe post create + delete both landed. Posts' $createdAt
+  on-chain = MILLISECONDS (the v15 bridge's default matches).
+
+**(b) THE FIX (the network fork — mobile-guided, minimum diff)**:
+- `lib/dm/v15-sdk.ts` (the bridge) extended: `v15DeleteDocument`, the optional
+  `system.createdAt` pass-through on v15CreateDocument, `v15DpnsRegisterName`
+  (the module's high-level op: preorder + domain), `v15DpnsIsNameAvailable`.
+  Its header now documents the app-wide role.
+- `state-transition-service`: createDocument/updateDocument/deleteDocument fork —
+  `getNetwork() !== 'mainnet'` → the v15 bridge (ALL social writes: posts,
+  replies, likes, follows, bookmarks, profiles); mainnet (v14, live-proven)
+  keeps the rc.8 path 1:1.
+- `dpns-service`: isUsernameAvailable + registerUsername fork the same way
+  (a FREE name no longer shows "taken" when the proxy flakes).
+- `registrar-manager`: the registration flow's DPNS step forks (identityCreate
+  itself stays rc.8 — alive).
+- `components/ui/footer.tsx`: **Messages in the MOBILE footer** (the owner's
+  "HOW do i get to /messages using the UI" — the desktop sidebar already had
+  it; grid-cols-4 → 5).
+- NOT forked (alive): the wallet's identity/credit/token/withdrawal ops; the
+  DM service (already v15); the dead wallet-manager documents.create stub.
+
+**(c) THE VERIFICATION (all on the REAL chain, through the forked paths)**:
+- Service level (scratch-f68-live.mts): post create ✓ (read-back, ms $createdAt),
+  like create ✓ (identifier fields as base58 strings) + delete ✓, profile
+  replace rev 1→2 ✓ + restore ✓, DPNS 'f68dpnsprobe12345' registered through
+  v15DpnsRegisterName ✓ (preorder 7zzWDv5… + domain 5sJSMAJH…) with the
+  v15-module resolve read-back MATCHING ✓, both matrix-run probe posts deleted ✓.
+- Browser e2e (scratch-f68-ui-e2e.mjs, the real UI, zero page errors): login →
+  the LIKE/UNLIKE cycle (BOTH directions landed on-chain through the UI) → the
+  COMPOSE modal → 'Post created successfully!' toast (the post landed on-chain)
+  → /messages healthy (the shared bridge) → the mobile footer shows Messages.
+- **The chain left CLEAN**: the probe posts + the e2e like all removed through
+  the forked delete path (the like restored to its pre-e2e absent state on
+  darinals' post — found via the v15 dpnsResolveName after the card-text
+  identity-id proved truncated, 41 chars ≠ 32 bytes).
+- Gates: tsc 0 · eslint clean · **498/498 (50 files** — +11 routing tests:
+  test/unit/lib/v15-write-routing.test.mts pins the fork args, the createdAt
+  pass-through, the failure mapping, and the MAINNET-never-touches-the-bridge
+  rule; the dpns suite re-pinned to the v15 routing) · build green (the 15MB
+  module still its own lazy chunk) · playwright 2/2.
+
+**(d) THE GOTCHAS (cost real time — carry forward)**:
+- **A DRIVER RELOAD WIPES THE SESSION KEYS** (the F57b memory-only model): every
+  write after a page.reload() fails with the honest "no private key" state —
+  NEVER reload between writes in an e2e; the chain-truth check belongs in a
+  separate Node pass.
+- **page.waitForFunction(fn, {timeout}) = THE ARG SLOT** (the F64 lesson,
+  REPEATED): the options object MUST be the THIRD param — (fn, undefined,
+  {timeout}) — or every wait silently runs at the 30s default (the first
+  browser write pays the 15MB module's cold init: >30s).
+- evaluate((el, arg) => …, arg) — the Node variables do NOT cross into the
+  page context; pass them as args.
+- The PostCard's id line = the AUTHOR IDENTITY ID (the F26s display), NOT the
+  post id — and innerText slices can truncate it (41 chars ≠ 32 bytes: the
+  F59 class). Resolve the author via dpns first.
+- The compose modal only TOASTS on success (no feed refresh — a pre-existing
+  wart, unchanged): the on-chain read-back is the verification, not the feed.
+- The pshenmic ladder tier-2 is v15-DEAD on testnet ("nodes must be synced and
+  run protocol version 1-14" — its healthcheck pin) — the wasm tier carried
+  everything in the probes; the DAPI proxy tier-1 was 523-flaky on the day.
+  The ladder's fallback design held; a pshenmic bump = their side.
+- The raw wasm class getters are CAMELCASE (privateKeyWif) — the compat
+  wrappers map to snake_case; probes reading snake_case off the raw class get
+  undefined (the F26c lesson, inverted for the raw path).
+- esbuild Node probes need the createRequire banner for dashcore-lib
+  (the DM-session recipe) — and `import * as dashcore` CJS interop still breaks
+  under plain ESM (the fromSeed crash): pass known addresses instead.
+
+**(e) RESIDUALS (recorded, deliberate)**: mainnet stays rc.8 (v14, live-proven —
+the F55 identity, the F62 wallet pass); when mainnet moves to v15 the same
+wall appears and the fork flips (the bridge's EvoSDK.mainnetTrusted exists).
+The shielded writes on testnet v15 = UNPROBED (not document transitions; the
+wallet's shielded lanes were rc.8-live-proven pre-v15; a probe costs real
+pool fees — defer until an owner report). The `f68dpnsprobe12345` username is
+a permanent testnet artifact (the F38/F39 precedent).
+
 ## F66 — the DM HANDOFF written for the next session (2026-12-14)
 
 The owner live-tested the mobile DM v5 flow after adding an ENCRYPTION
