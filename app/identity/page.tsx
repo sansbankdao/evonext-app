@@ -275,16 +275,6 @@ function IdentityKeysPage() {
                         </Button>
                     </div>
 
-                    {/* The three-concepts explainer */}
-                    <div className="rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 p-4 text-xs text-sky-900 dark:text-sky-200 space-y-1">
-                        <p><strong>REGISTERED</strong> — the key exists on-chain on your identity (Platform).</p>
-                        <p><strong>ACTIVE</strong> — <em>this browser</em> holds the key&apos;s private key, so it can sign here. Key material lives in this tab&apos;s memory + your encrypted vault only — never plaintext storage.</p>
-                        <p><strong>DISABLED</strong> — disabled on-chain; it can never sign again anywhere.</p>
-                        <p className="pt-1 text-sky-700 dark:text-sky-300">
-                            On-chain changes (add / disable) are signed by your <strong>MASTER</strong> key — the recovery-phrase session carries it.
-                        </p>
-                    </div>
-
                     {/* The key table */}
                     <div className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5">
                         <div className="flex items-center justify-between mb-4">
@@ -419,6 +409,16 @@ function IdentityKeysPage() {
                                 )
                             })}
                         </div>
+                    </div>
+
+                    {/* The three-concepts explainer */}
+                    <div className="rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 p-4 text-xs text-sky-900 dark:text-sky-200 space-y-1">
+                        <p><strong>REGISTERED</strong> — the key exists on-chain on your identity (Platform).</p>
+                        <p><strong>ACTIVE</strong> — <em>this browser</em> holds the key&apos;s private key, so it can sign here. Key material lives in this tab&apos;s memory + your encrypted vault only — never plaintext storage.</p>
+                        <p><strong>DISABLED</strong> — disabled on-chain; it can never sign again anywhere.</p>
+                        <p className="pt-1 text-sky-700 dark:text-sky-300">
+                            On-chain changes (add / disable) are signed by your <strong>MASTER</strong> key — the recovery-phrase session carries it.
+                        </p>
                     </div>
 
                     {/* The add-key card */}
