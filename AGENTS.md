@@ -5652,7 +5652,18 @@ DOCUMENT family only:
   (the DM-session recipe) — and `import * as dashcore` CJS interop still breaks
   under plain ESM (the fromSeed crash): pass known addresses instead.
 
-**(e) RESIDUALS (recorded, deliberate)**: mainnet stays rc.8 (v14, live-proven —
+**(e) DEPLOYED + PRODUCTION-E2E-GREEN (commit `b2671a6`)**: the Pages
+git-build deployed b2671a6; the FULL browser e2e re-ran against
+PRODUCTION (https://testnet.evonext.app): login → the LIKE cycle
+(BOTH directions in one run, clean restore to the original state) →
+the COMPOSE toast (the post landed on-chain) → /messages healthy →
+the mobile footer shows Messages → ZERO page errors. The production
+probe post was removed through the forked delete path (7jA5XZJX…).
+The mobile-footer Messages entry answers the owner's "HOW do i get to
+/messages using the UI" (the desktop sidebar had it since F67; the
+mobile footer now carries it too).
+
+**(f) RESIDUALS (recorded, deliberate)**: mainnet stays rc.8 (v14, live-proven —
 the F55 identity, the F62 wallet pass); when mainnet moves to v15 the same
 wall appears and the fork flips (the bridge's EvoSDK.mainnetTrusted exists).
 The shielded writes on testnet v15 = UNPROBED (not document transitions; the
