@@ -79,6 +79,10 @@ vi.mock('@/lib/secure-storage', async (importOriginal) => {
         getMnemonic: () => memory.get('mnemonic') ?? null,
         getIdentityIdx: () => Number(memory.get('identity_idx')) || 0,
         storeIdentityIdx: (idx: number) => { memory.set('identity_idx', String(idx)) },
+        /* The real getPrivateKey reads `pk_<id>` from the store — map it
+         * to the same backend the tests write to (the legacy-slot test
+         * depends on it). */
+        getPrivateKey: (id: string) => memory.get(`pk_${id}`) ?? null,
     }
 })
 

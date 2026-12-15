@@ -397,9 +397,11 @@ async function nextFreeDerivationSlots(
             /* An out-of-range draw (or a stubbed RNG) — regenerate. */
             continue
         }
-        const pubBytes = new Uint8Array(pk.getPublicKey().bytes())
+        /* PublicKey exposes toBytes() (NOT bytes()) and its own hex
+         * getPublicKeyHash() — the owner live-hit this on production. */
+        const pubBytes = new Uint8Array(pk.getPublicKey().toBytes())
         const pubHex = binToHex(pubBytes as any)
-        const hashHex = binToHex(hash160(pubBytes as any))
+        const hashHex = String(pk.getPublicKeyHash()).toLowerCase()
         if (takenHexes.has(hashHex)) continue /* ~2^-128, but check anyway */
         slots.push({ publicKeyHex: pubHex, wif: pk.toWIF(), hashHex, fromSeed: false })
     }
