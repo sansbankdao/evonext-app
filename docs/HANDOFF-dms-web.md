@@ -342,6 +342,18 @@ the ONE doc is sealed under one self-root; the load side opens it with
 whichever held key matches; the persist replaces through the sealing
 key's slot. (The mobile's per-key-doc model degrades safely to this.)
 
+### 11.8 Reading vs SENDING: the two DIFFERENT keys a DM session needs
+
+- **READING** a thread: the ENCRYPTION key's material (purpose 1).
+- **SENDING** a reply: the dmMessage document write is signed by the
+  AUTH CRITICAL|HIGH key (purpose 0, security 1|2) — a DIFFERENT key.
+- A WIF-only session holding just the ENCRYPTION key therefore READS
+  fine and CANNOT send — the honest dialog (F68h) says exactly this and
+  points to Settings → Keys; the signing resolution's material match is
+  STRICT (the declared identityKey must materially be the held WIF —
+  the old keys[0] fallback mis-signed with an unusable key and failed
+  at consensus opaquely).
+
 ### 11.7 The key-shape gotcha (live-caught)
 
 `getIdentity().publicKeys` = plain objects with ENUM STRINGS

@@ -34,6 +34,19 @@
 
 ## 2. The verification record
 
+**LATE ADDITION — F68h (commit `3e4c401`, same day): the owner's
+first live reply attempt failed with the cryptic "No private key
+found. Please log in again."** Diagnosis: the thread READS with the
+held ENCRYPTION key, but the reply WRITE is signed by the AUTH
+CRITICAL|HIGH key — a different key the WIF-only session doesn't
+hold. Fixed: the honest error names the key class + the recovery; a
+persistent dialog (never a toast) on both send paths; the dangerous
+keys[0] tolerance fallback REMOVED from the DM signing resolution (an
+ENC-only WIF would have declared an identityKey it cannot sign — an
+opaque consensus failure); +3 pins (520/520). THE USER FIX: add the
+AUTH CRITICAL/HIGH key's WIF under Settings → Keys — no reconnect
+needed. See AGENTS.md F68h.
+
 - **Gates**: tsc 0 · eslint 0 · **520/520 tests (50 files; +14 F68f
   pins)** · build green (37 pages) · the browser e2e on the final build
   EXIT=0 (both threads list; the fresh clean; the old bannered
