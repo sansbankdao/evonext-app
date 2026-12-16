@@ -275,9 +275,16 @@ export class DmService {
         const identity: any = await sdk.getIdentity(peerB58)
         const out: Array<{ pub: Uint8Array; hex: string; active: boolean }> = []
         for (const k of identity?.publicKeys ?? []) {
-            const purpose = Number(k.purpose ?? (typeof k.getPurpose === 'function' ? k.getPurpose() : NaN))
-            const keyType = Number(k.keyType ?? (typeof k.getKeyType === 'function' ? k.getKeyType() : NaN))
-            if (purpose !== 1 || keyType !== 0) continue
+            /* The RAW wasm shape (live-probed 2026-12-16): plain objects with
+             * ENUM STRINGS (purpose: "ENCRYPTION", keyType: "ECDSA_SECP256K1";
+             * Number("ENCRYPTION") = NaN would skip EVERY enc key — the first
+             * multi-enc-key peer pinned the wrong pub through the single-pub
+             * fallback). Tolerant match, both forms (F26d/F68c patterns). */
+            const purposeRaw: any = k.purpose ?? (typeof k.getPurpose === 'function' ? k.getPurpose() : undefined)
+            const keyTypeRaw: any = k.keyType ?? (typeof k.getKeyType === 'function' ? k.getKeyType() : undefined)
+            const isEnc = purposeRaw === 1 || String(purposeRaw).toUpperCase() === 'ENCRYPTION'
+            const isSecp = keyTypeRaw === 0 || String(keyTypeRaw).toUpperCase() === 'ECDSA_SECP256K1'
+            if (!isEnc || !isSecp) continue
             let dataHex: unknown = k.data
             if (typeof dataHex !== 'string' && typeof k.getData === 'function') dataHex = k.getData()
             if (typeof dataHex !== 'string') continue
