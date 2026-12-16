@@ -6083,6 +6083,53 @@ posts/profiles/likes included); the DPNS wasm-fallback '_k' error
 (production works via the proxy ladder); the group UX polish
 (notifications for new DMs, the unread badges' live update).
 
+## F68h — THE DM SEND'S NO-SIGNING-KEY FAILURE MADE HONEST (the owner's
+## live report, 2026-12-16, commit `3e4c401`)
+
+The owner replied to a DM (the thread READ fine — their ENCRYPTION key is
+held) and the send died with the cryptic "No private key found. Please
+log in again." ROOT CAUSE: the DM document WRITE is signed by the AUTH
+CRITICAL|HIGH key — a DIFFERENT key from the ENCRYPTION key that reads —
+and their WIF-only session doesn't hold it (reading works, sending does
+not). The old error's "log in again" advice was WRONG (reconnecting with
+the same single WIF changes nothing).
+
+FIXES (lib/dm/v15-sdk.ts + state-transition-service.ts + the messages
+page):
+- The honest error names the key class + the exact recovery: "No SIGNING
+  key in this session. Messages are signed on-chain by your
+  document-signing key (AUTH CRITICAL/HIGH). Add that key's WIF under
+  Settings → Keys — reading works without it, sending does not."
+- A persistent DIALOG (never a toast — the owner's missing-key standard)
+  on BOTH send paths: "This session can read but not send" + the
+  Settings → Keys link. The old cryptic string is GONE.
+- **A REAL LATENT BUG REMOVED**: resolveSigningMaterial's tolerance
+  fallback (`keys[0]` — any AUTH key, then literally the FIRST key)
+  would have declared an identityKey the held WIF cannot sign for an
+  ENC-only session → an OPAQUE consensus failure instead of the honest
+  message. The strict material match is now required (the F26g rule:
+  the declared key must materially BE the held key).
+- +3 pins (test/unit/lib/v15-signing.test.mts — the real
+  resolveSigningMaterial through the real v15CreateDocument): the
+  no-WIF refusal, the held-but-not-AUTH refusal (the removed fallback
+  class), the AUTH-WIF success path unchanged. 520/520.
+
+THE RECOVERY THE DIALOG PROMISES = the F68-wif e2e, GREEN on the CURRENT
+build: the WIF login → Settings → Keys → the AUTH WIF added → the send
+lands; the vault set → the reload → one password → the send lands again.
+
+E2E LESSONS (scratch-f68h-browser.mjs): (a) the login's session-record
+writes BEFORE storePrivateKey — a driver asserting on the record races
+the login's tail; wait for the REDIRECT. (b) A wallet-page DETOUR under
+the VM's NDK build triggered a Next.js chunk-fallback HARD NAV on the
+/messages route — the full reload wipes the in-memory keys (the banner
+flips to LOCKED with NO session-locked event — the tell is a probe
+VARIABLE going undefined). The direct login → /messages pattern (the
+green F68-wif driver's) never triggers it. (c) EcbX's #6-only session
+renders the honest #4-sealed dialogs (the registry + 3 pending invites)
+— the messy-rotation showcase; the fresh #6-keyed thread LISTED (the
+§5.2 invite-per-key flow proven for a WIF-held key in the browser too).
+
 ## SESSION CLOSE (2026-12-16) — the multi-key rotation arc COMPLETE
 
 The owner reviewed the mobile team's REPLY
