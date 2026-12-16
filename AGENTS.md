@@ -6082,3 +6082,44 @@ full rc.8→5.1.1 swap (ALL testnet writes are still v15-dead app-wide —
 posts/profiles/likes included); the DPNS wasm-fallback '_k' error
 (production works via the proxy ladder); the group UX polish
 (notifications for new DMs, the unread badges' live update).
+
+## SESSION CLOSE (2026-12-16) — the multi-key rotation arc COMPLETE
+
+The owner reviewed the mobile team's REPLY
+(`../evonext-mobile/docs/HANDOFF-dm-multi-key-rotation-REPLY.md`),
+approved, and every item was implemented 1:1 + live-proven this session:
+commits `5a52c01` (the engine: the supersede + the row-scoped pairs +
+the banner + the §1 cache clears + 14 pins) → `a230d7c` (the live-caught
+enum-shape fix) → `d7f3bbf` (the owner's UI report: the recovery-phrase
+wall → the slim line linked to /identity) → `6affdda` (the session
+record). All pushed; the Pages pipeline deployed each; the live chunks
+verified (the messages page carries the banner verbiage, the identity
+page carries the compact phrase section, the shared banner chunk's
+content-hash matches the e2e-verified local build EXACTLY).
+
+- **Suite: 520/520 (50 files)** · tsc 0 · eslint 0 · build 37/37 · the
+  browser e2e on the final build EXIT=0 · the live cross-client vector
+  EXIT=0 (the full §7 item-4 flow with real chain writes — see the
+  F68f entry (h) above).
+- **The interim rule 'create new chats on the web only' is SUPERSEDED**
+  — the mobile shipped their side (`a392951`..`a337bee`); both clients
+  now treat the rotated identity identically.
+- **PENDING (not blockers)**: (1) the mobile-repo pushes — their
+  Gitea host (evorunner) is dark from here AND the VM; `6ef11a4`
+  (the original handoff + the §4 addendum) + the ACK commit
+  (`HANDOFF-dm-multi-key-rotation-ACK.md`) sit local, push on its
+  return; (2) the owner's device acceptance — the mobile-initiated NEW
+  chat with @NewMoneyHoney69 must surface the fresh thread keyed to
+  their active #5 on the web (everything is in place; their hands);
+  (3) the owner's own reload test of the unlock password (set this
+  session — the pwVault persists by design).
+- **The session docs**: `docs/HANDOFF-dm-session-2026-12-16.md` (the
+  close-out + the next-session candidates) +
+  `docs/HANDOFF-dms-web.md` §11 (the multi-key + rotation model —
+  the standing reference) + the mobile ACK.
+- **Scratch inventory (untracked, the convention)**:
+  `scratch-f68f-vector.mts` (+ its VM .bundle.mjs) — the live
+  cross-client vector; `scratch-f68f-browser.mjs` — the browser e2e;
+  `scratch-f68f-keyprobe.mts` — the wasm key-shape probe (the enum
+  finding); `scratch-f68f-vector.log` etc. on the VM (/tmp).
+

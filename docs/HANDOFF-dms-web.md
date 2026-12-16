@@ -20,6 +20,18 @@
 # (v14) untouched 1:1. Messages ALSO joined the MOBILE footer (the
 # desktop sidebar carried it since F67). See AGENTS.md F68 for the full
 # matrix + the production e2e record.
+#
+# STATUS 2026-12-16 (F68b-F68g, the multi-key arc — COMPLETE): the WIF-
+# first session model + the multi-key DM engine + the disabled-key
+# rotation story SHIPPED ON BOTH PLATFORMS and LIVE-PROVEN: the mobile
+# team's `docs/HANDOFF-dm-multi-key-rotation-REPLY.md` (their commits
+# a392951..a337bee) was implemented 1:1 on web (`5a52c01` + `a230d7c` +
+# `d7f3bbf`) and the §7 item-4 cross-client vector ran LIVE with real
+# chain writes (EXIT=0). The owner's standing interim rule “create new
+# chats on the web only” is SUPERSEDED — both clients now treat the
+# rotated identity identically. §11 below = the multi-key model + the
+# rotation rules (the next session's reference). See AGENTS.md
+# F68b-F68g for the full record.
 
 **The mission:** implement DMs in the WEB app (1:1 + groups) on the
 same on-chain engine the MOBILE app just shipped (DM v5), so the owner
@@ -253,3 +265,87 @@ engine + the contract read work.)
 - The message cache's plaintext-in-localStorage parity with mobile is
   a deliberate v1 call — flag it in the UI copy ("history is stored in
   this browser").
+
+## 11. THE MULTI-KEY + ROTATION MODEL (F68b-F68g — both platforms, live)
+
+The owner's identity model: **WIF-only sessions** ("we DO NOT have a
+seed phrase; individual private keys, activated individually") +
+identities that rotate their ENCRYPTION keys (disable the old, register
+a new one). The rules that make that work (agreed with the mobile team
+in `../evonext-mobile/docs/HANDOFF-dm-multi-key-rotation-REPLY.md` —
+the authoritative cross-platform contract):
+
+### 11.1 The session holds EVERY ENCRYPTION key it has material for
+
+`resolveDmContext` collects active AND disabled enc keys (the keystore
+per keyId, the legacy connect WIF, every phrase slot). A DISABLED key
+whose material is held stays LOAD-BEARING — the threads it created
+keep decrypting. `encWif` = the first ACTIVE (the new-thread key);
+'' when only disabled keys are held (reads work, new threads refuse
+honestly).
+
+### 11.2 Every thread is permanently keyed to its (self key, peer pub)
+
+- Local pins in `cache.threadPairs`: the BARE peerB58 = row 0 (the
+  legacy single-thread shape); `peerB58#N` = subsequent rows. A peer
+  can carry MULTIPLE state rows — one per thread (post-supersede).
+- Resolution ladder per row (`resolveRowThread`): the recorded pin →
+  the single-mat/single-pub shortcut → the one-time batched TRIAL
+  (probe each mat × pub gid's stream tags; memoized) → the heuristics
+  (row 0 of an existing silent thread → the LOWEST held keyId; later
+  rows + brand-new → the first ACTIVE pair).
+- Fresh-device multi-row peers: `attributeRows` = the JOINT trial —
+  all hitting pairs at once, rows-in-creation-order ← hits-by-history-
+  depth (the deepest pair is the oldest thread).
+- mergeStates matches directs PER-PEER BY OCCURRENCE (peer-scoped
+  keying collapses a superseded thread away).
+
+### 11.3 The SUPERSEDE (new chats never ride a stale pair)
+
+In `getOrCreateConversation`: scan ALL the peer's rows for a pair
+whose PEER side is not disabled — that's the live thread. None live →
+create a FRESH pair (first ACTIVE held key × the peer's first-ACTIVE
+pub) + a fresh invite addressed to the CURRENT pub + a new row
+(idempotent per the fresh pair). **My-side disabled does NOT
+supersede** (the material is still held). The old thread stays listed
+forever — banner-marked, history intact. `sendMessage` (the new-chat
+path) cryptos on the thread getOrCreate RETURNED (never a re-resolve);
+`sendMessageInConversation(gid)` (the open-thread path) rides the
+thread's OWN pair — a reply in an old thread stays on the old pair.
+
+### 11.4 The invite-per-key accept (§5.2)
+
+An invite is addressed to exactly ONE registered key. The scan
+try-decrypts with EVERY held key, finds the row already keyed to the
+matched key, and accepts (+ creates the row + pins the sender's
+CURRENT pub at discovery) only when NO row rides that key — a fresh
+supersede invite from the mobile surface lands as a NEW thread while
+the #4-era row stays.
+
+### 11.5 The permanent banner + the honest dialogs
+
+- `threadKeyStatus(peer, conversationId)` → {myDisabled, peerDisabled}
+  (best-effort, never breaks rendering). The page renders the slim
+  amber strip with the owner-approved verbiage: `@<Name> has a DISABLED
+  Key` / `Disabled key — yours` / `Disabled keys — both`.
+- The missing-key DIALOGS (never toasts): lockedStateDocCount (chain
+  self-state sealed under an unheld key) + unmatchedInvitePeers
+  (invites addressed to an unheld key) — each with the exact recovery
+  (add the WIF under Settings → Keys; a disabled key still decrypts
+  what it created).
+
+### 11.6 The self-state doc is $ownerId-UNIQUE on-chain
+
+The drive rejects a second dmSelfState per identity (`duplicate unique
+properties ["$ownerId"]`, live-proven). Per-key docs are IMPOSSIBLE;
+the ONE doc is sealed under one self-root; the load side opens it with
+whichever held key matches; the persist replaces through the sealing
+key's slot. (The mobile's per-key-doc model degrades safely to this.)
+
+### 11.7 The key-shape gotcha (live-caught)
+
+`getIdentity().publicKeys` = plain objects with ENUM STRINGS
+(purpose: "ENCRYPTION", keyType: "ECDSA_SECP256K1", NO getters,
+disabledAt a BigInt). `Number(purpose)` = NaN skips every enc key.
+Every key-shape reader must match BOTH the numeric AND the enum-string
+forms (F26d/F68c).
