@@ -5717,6 +5717,114 @@ stale — EVERY file rsync MUST spell the FULL destination path AND be md5-verif
 on BOTH sides before any build; the e2e [2] wait must key on 'Key #' (a row),
 not 'REGISTERED' (the static legend renders before details load).
 
+**(h) F68f/F68g — THE MOBILE REPLY IMPLEMENTED: the stale-pair SUPERSEDE +
+the permanent disabled-key banner + the row-scoped threads; the
+cross-client vector LIVE-PROVEN; the seed-phrase wall slimmed
+(2026-12-16, commits `5a52c01` + `a230d7c` + `d7f3bbf`, all deployed)**
+
+The mobile team's `HANDOFF-dm-multi-key-rotation-REPLY.md` (their master
+`a392951`..`a337bee`, device-verified) reviewed claim-by-claim, then
+implemented 1:1 on web:
+
+- **§1**: the encryptionKeyCache + the peerPubCandidatesCache CLEAR at the
+  top of EVERY poll pass (their alignment note — a rotation done in
+  another client must be visible on the NEXT poll, not the next login);
+  `isDisabled` triple-normalizes (disabledAt | disabled_at |
+  getDisabledAt(), number/bigint/string).
+- **§5 the SUPERSEDE** (the owner's directive): `getOrCreateConversation`
+  scans ALL the peer's rows for a LIVE pair (the PEER side of the pair
+  not disabled); a new chat NEVER continues a stale pair — it creates a
+  FRESH pair (first ACTIVE held key x the peer's first-ACTIVE pub) + a
+  fresh invite addressed to the CURRENT pub + a SECOND state row
+  (idempotent per the fresh pair, §5.4). My-side disabled does NOT
+  supersede (the material is still held). §5.1: `sendMessage` cryptos on
+  the thread getOrCreate RETURNED (resolved BY GID, never a re-resolve —
+  the exact bug they fixed on mobile existed here too). §5.2: the invite
+  accept is per-(keyId, peer) — a fresh invite to key #6 creates the
+  second row while the #4-era row exists (a peer-scoped findDirect
+  short-circuit would hide every mobile-initiated fresh thread).
+- **§5.3 ROW-SCOPED PAIRS**: the threadPairs pin keys are row-scoped
+  (bare peerB58 = row 0 — full backward compat with the F68e records and
+  tests; `peer#N` = subsequent rows); mergeStates matches directs
+  PER-PEER BY OCCURRENCE (the old peer-scoped key silently collapsed a
+  superseded thread away); `attributeRows` = the joint attribution (one
+  batched trial over mats x pubs, rows-in-creation-order <- hits-by-
+  history-depth); pollStreams/getConversations/markAsRead iterate ROWS
+  (two threads per peer poll, list, and read-mark independently);
+  `sendMessageInConversation(gid)` = the ACTIVE-THREAD send (a reply in
+  the old thread rides the old pair — their acceptance item 4).
+- **§4 the PERMANENT BANNER** (the owner's verbiage, exact):
+  `threadKeyStatus(peer, conversationId)` -> {myDisabled, peerDisabled}
+  (best-effort, never breaks rendering); the page renders the slim amber
+  strip under the thread header: `@<Name> has a DISABLED Key` /
+  `Disabled key — yours` / `Disabled keys — both`.
+- **§6 audits PASSED pre-existing**: QUERY_PAGE=100 + pagination
+  everywhere (their limit-500 bug class can't exist here); the v15
+  replace path builds a REAL Document instance (live-proven revisions);
+  writes return post-broadcast (nothing blocks a poll on a confirmation).
+
+**THE LIVE CROSS-CLIENT VECTOR (scratch-f68f-vector.mts, EXIT=0)** — their
+§7 item 4, with LEGAL playing the mobile role (EcbX enc #4 disabled
+on-chain since F68e): LEGAL's new chat -> the resolver finds the old pair
+stale -> THE SUPERSEDE FIRES (fresh pair LEGAL#4 x EcbX#6 + second row +
+invite to the current pub) -> LEGAL's message lands in the FRESH thread
+(the old one untouched) -> EcbX's poll surfaces the fresh thread via the
+invite (keyed #6, LEGAL's pub pinned at discovery) -> BOTH threads list on
+both sides -> the banners EXACT (EcbX old = "Disabled key — yours", LEGAL
+old = the peer-disabled form, both fresh threads clean) -> EcbX's replies
+ride the OLD pair on the old thread and the FRESH pair on the fresh
+thread -> LEGAL decrypts both. EVERY assertion green.
+
+**THE LIVE-CAUGHT ENGINE BUG (the vector's first run)**: `peerEncPubs`
+parsed the RAW wasm key shape with Number(k.purpose) — the real shape is
+PLAIN OBJECTS WITH ENUM STRINGS ("ENCRYPTION"/"ECDSA_SECP256K1", NO
+getters, disabledAt a BigInt; live-probed) -> NaN -> EVERY enc key
+skipped -> the single-pub fallback pinned the WRONG pub via the shortcut.
+The F68e fixtures used numeric enums so the unit tests never caught it;
+the first MULTI-enc-key peer did. FIX `a230d7c`: the tolerant match
+(=== 1 || String(...).toUpperCase() === 'ENCRYPTION'). RULE: every key-
+shape reader must match BOTH the numeric and the enum-string forms
+(F26d/F68c patterns) — a live probe beats a fixture.
+
+**F68g (the owner's live report, commit `d7f3bbf`)**: the F57j.3
+'Private-key session — add your recovery phrase' card OVERWHELMED the
+pages (the wall of text + textarea + 'we DO NOT have a seed phrase') —
+now a SLIM one-line pointer ('Private-key session — the recovery-phrase
+features are off' + 'Identity & Keys ->') linking to /identity, where the
+COMPACT phrase-restore section now lives (the same
+upgradeSessionWithMnemonic flow, rendered ONLY in the
+material-without-mnemonic state).
+
+**GATES**: tsc 0 · eslint 0 · **520/520 (50 files; +14 F68f pins**: the
+row-preserving merge x2, the supersede + old-thread-stays-old +
+idempotence + not-superseded-when-live, §5.1 send-lands-in-fresh,
+§5.3 the active-thread reply rides the old pair, the invite-per-key
+acceptance + no-explosion, the banner flags x5 + conversation-scoped) ·
+build green x2 · **the BROWSER E2E on the final build (EXIT=0)**: both
+threads list, the fresh clean, the old bannered 'Disabled key — yours',
+zero page errors · **LIVE-VERIFIED on testnet.evonext.app**: the messages
+page chunk carries the banner verbiage; the identity chunk carries the
+F68g section; the shared banner chunk's content hash matches the local
+e2e-verified build EXACTLY (byte-identical by content-hash — the F33
+cross-environment chunk-hash caveat does NOT apply to a MATCHING hash).
+
+**OPERATIONAL**: the VM is shared with the mobile team's Android NDK
+build (8 clang++ jobs, ~1.7GB) — one build OOM'd (137); retry with the
+memory headroom check (`free -m`, `ps aux --sort=-rss`) FIRST. evorunner
+STILL unreachable ('No route to host') — the mobile-repo handoff push
+(`6ef11a4` + the ACK below) stays PENDING until their Gitea host returns.
+GOTCHAS this session: the setup-mock ZEROED getRandomValues makes
+v5.createInvite's ephemeral key an INVALID SCALAR (the F29 rule — the dm
+tests now carry their own deterministic LCG); a driver must derive the
+OLD gid from the PINNED PAIR (updatedAt-sorted conversation lists put
+the fresh thread FIRST); /tmp esbuild bundles can't resolve node_modules
+(write the bundle INTO the repo). THE MOBILE ACK:
+`../evonext-mobile/docs/HANDOFF-dm-multi-key-rotation-ACK.md` (local
+commit pending their Gitea) — everything implemented + the §2.1
+per-key-doc CORRECTION (dmSelfState is $ownerId-UNIQUE on-chain — the
+drive rejects the second create, live-proven F68e; their per-key model
+degrades safely to the one-doc behavior for multi-key identities).
+
 **(g) F68e — THE MULTI-KEY DM ENGINE, SHIPPED + LIVE-PROVEN END-TO-END
 WITH A REAL ON-CHAIN ROTATION (2026-12-15, commits `d5d7d81` + `4d96a25`,
 both deployed + prod-verified)**. The owner's order: "(1) give me a
