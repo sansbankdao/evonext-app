@@ -342,6 +342,14 @@ the ONE doc is sealed under one self-root; the load side opens it with
 whichever held key matches; the persist replaces through the sealing
 key's slot. (The mobile's per-key-doc model degrades safely to this.)
 
+### 11.7 The key-shape gotcha (live-caught)
+
+`getIdentity().publicKeys` = plain objects with ENUM STRINGS
+(purpose: "ENCRYPTION", keyType: "ECDSA_SECP256K1", NO getters,
+disabledAt a BigInt). `Number(purpose)` = NaN skips every enc key.
+Every key-shape reader must match BOTH the numeric AND the enum-string
+forms (F26d/F68c).
+
 ### 11.8 Reading vs SENDING: the two DIFFERENT keys a DM session needs
 
 - **READING** a thread: the ENCRYPTION key's material (purpose 1).
@@ -353,11 +361,3 @@ key's slot. (The mobile's per-key-doc model degrades safely to this.)
   STRICT (the declared identityKey must materially be the held WIF —
   the old keys[0] fallback mis-signed with an unusable key and failed
   at consensus opaquely).
-
-### 11.7 The key-shape gotcha (live-caught)
-
-`getIdentity().publicKeys` = plain objects with ENUM STRINGS
-(purpose: "ENCRYPTION", keyType: "ECDSA_SECP256K1", NO getters,
-disabledAt a BigInt). `Number(purpose)` = NaN skips every enc key.
-Every key-shape reader must match BOTH the numeric AND the enum-string
-forms (F26d/F68c).
