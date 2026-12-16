@@ -70,6 +70,10 @@ export interface RegisteredKeyInfo {
     securityLevel: any
     keyType: any
     dataHex: string
+    /** F68e: the on-chain disable timestamp (ms) when the key is disabled —
+     * the multi-key DM engine reads threads keyed to disabled keys, but it
+     * must never SELECT one for new traffic. */
+    disabledAt?: number
 }
 
 export interface SessionKeyEntry {
@@ -153,12 +157,18 @@ export async function fetchRegisteredKeys(
                 comparable = Buffer.from(ripemd160(sha256(hexToBytes(dataHex)))).toString('hex')
             } catch { /* leave as-is */ }
         }
+        let disabledAt: number | undefined
+        const rawDisabled: unknown = k.disabledAt ?? (typeof k.getDisabledAt === 'function' ? k.getDisabledAt() : undefined)
+        if (typeof rawDisabled === 'number' && rawDisabled > 0) disabledAt = rawDisabled
+        else if (typeof rawDisabled === 'bigint' && rawDisabled > 0n) disabledAt = Number(rawDisabled)
+        else if (typeof rawDisabled === 'string' && rawDisabled !== '' && Number(rawDisabled) > 0) disabledAt = Number(rawDisabled)
         out.push({
             keyId: Number(k.id ?? k.keyId ?? 0),
             purpose: k.purpose,
             securityLevel: k.securityLevel,
             keyType: k.keyType ?? k.type,
             dataHex: comparable,
+            ...(disabledAt !== undefined ? { disabledAt } : {}),
         })
     }
     return out

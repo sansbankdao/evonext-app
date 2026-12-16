@@ -51,7 +51,7 @@ import { get_documents } from '../dash-wasm/compat'
 import { v15CreateDocument, v15ReplaceDocument } from './v15-sdk'
 import { DM_CONTRACT_ID_TESTNET, EVONEXT_CONTRACT_ID_MAINNET, EVONEXT_CONTRACT_ID_TESTNET } from '../constants'
 import { getMnemonic, getIdentityIdx } from '../secure-storage'
-import { getSessionWifForPurpose, fetchRegisteredKeys } from '../session-keys-store'
+import { getSessionWifForPurpose, getSessionKeyWif, fetchRegisteredKeys } from '../session-keys-store'
 import { bytesToBase64, base64ToBytes, wifToPrivateKey, wifToPublicKey } from './bytes'
 import * as v5 from './v5'
 
@@ -82,8 +82,24 @@ export interface DmConversation {
 
 export interface DmContext {
     identityId: string
-    /** The derived/held ENCRYPTION WIF (message crypto + self-state). */
+    /** The FIRST ACTIVE held ENCRYPTION WIF — the NEW-thread key (message
+     * crypto for new conversations + the backward-compat single-key field).
+     * '' when the session holds only DISABLED enc keys (reads still work;
+     * new threads are honestly refused). */
     encWif: string
+    /** F68e MULTI-KEY: every held ENCRYPTION key (active AND disabled) —
+     * each thread is permanently keyed to the pair (self key, peer key)
+     * that created it, so a rotated identity reads old threads through the
+     * old key and new threads through the active one. */
+    encKeys?: EncKeyMat[]
+}
+
+/** One held ENCRYPTION key with its private material resolved. */
+export interface EncKeyMat {
+    keyId: number
+    wif: string
+    priv: Uint8Array
+    active: boolean
 }
 
 export type DmContextResolution =
@@ -100,9 +116,18 @@ interface LocalCache {
     /** gid base58 -> decrypted messages (append-only, last 200). */
     threads: Record<string, DmMessage[]>
     /** gid base58 -> owner-side group bookkeeping. */
-    ownedGroups: Record<string, { name: string; members: string[]; b: number; r: number; docId: string; revision: number }>
+    ownedGroups: Record<string, { name: string; members: string[]; b: number; r: number; docId: string; revision: number; keyId?: number }>
     /** gid base58 -> member-side roster snapshot. */
     memberRosters: Record<string, { name: string; members: string[]; b: number; r: number; ended: boolean; docId: string; revision: number }>
+    /** F68e MULTI-KEY: peerB58 -> the (self keyId, peer pub) pair the
+     * direct thread is keyed to. k from the invite-scan match / the trial /
+     * creation; p = the peer's 33-byte pub hex ('' = self side known, peer
+     * side still to trial). Absent = unresolved (trial on next use). */
+    threadPairs?: Record<string, { k: number; p: string }>
+    /** F68e MULTI-KEY: keyId -> the per-key self-state doc (each enc key
+     * seals the SAME merged state under its OWN self-root; a single-key
+     * client still sees the full registry). */
+    selfDocs?: Record<string, { docId: string; revision: number }>
 }
 
 const MAX_THREAD = 200
@@ -129,6 +154,8 @@ export class DmService {
     private loaded = false
     private inFlight: Promise<void> | null = null
     private encryptionKeyCache = new Map<string, Uint8Array>()
+    /** F68e: peerId base58 -> ALL the peer's enc pubs (active + disabled). */
+    private peerPubCandidatesCache = new Map<string, Array<{ pub: Uint8Array; hex: string; active: boolean }>>()
 
     /* ---------------- wiring ---------------- */
 
@@ -158,6 +185,7 @@ export class DmService {
         this.cache = {
             state: null, selfDocId: null, selfRevision: 0,
             streamCur: {}, threads: {}, ownedGroups: {}, memberRosters: {},
+            threadPairs: {}, selfDocs: {},
         }
     }
 
@@ -171,6 +199,218 @@ export class DmService {
 
     private get me(): Uint8Array | null {
         return this.ctx ? bs58.decode(this.ctx.identityId) : null
+    }
+
+    /* ---------------- F68e MULTI-KEY ---------------- */
+
+    /** Every held ENCRYPTION key with its private material (the explicit
+     * multi-key set, or the legacy single-key context as a one-element
+     * fallback — full backward compat for every existing caller/test). */
+    private encMats(): EncKeyMat[] {
+        if (!this.ctx) return []
+        if (this.ctx.encKeys && this.ctx.encKeys.length > 0) return this.ctx.encKeys
+        if (!this.ctx.encWif) return []
+        return [{ keyId: -1, wif: this.ctx.encWif, priv: wifToPrivateKey(this.ctx.encWif), active: true }]
+    }
+
+    /** The NEW-thread key: the first ACTIVE held mat (registered keyId
+     * order); null when the session holds only disabled keys. */
+    private activeEncMat(): EncKeyMat | null {
+        return this.encMats().find((m) => m.active) ?? null
+    }
+
+    private recordThreadPair(peerB58: string, k: number, p: string): void {
+        if (!this.cache.threadPairs) this.cache.threadPairs = {}
+        const prev = this.cache.threadPairs[peerB58]
+        /* Never clobber a resolved peer side with an unknown one. */
+        const peerHex = p || prev?.p || ''
+        this.cache.threadPairs[peerB58] = { k, p: peerHex }
+    }
+
+    /** ALL the peer's registered ENCRYPTION pubs (ACTIVE + DISABLED — an
+     * existing thread may be keyed to a pub the peer has since disabled). */
+    private async peerEncPubs(peerB58: string): Promise<Array<{ pub: Uint8Array; hex: string; active: boolean }>> {
+        const cached = this.peerPubCandidatesCache.get(peerB58)
+        if (cached) return cached
+        const sdk = await getWasmSdk()
+        const identity: any = await sdk.getIdentity(peerB58)
+        const out: Array<{ pub: Uint8Array; hex: string; active: boolean }> = []
+        for (const k of identity?.publicKeys ?? []) {
+            const purpose = Number(k.purpose ?? (typeof k.getPurpose === 'function' ? k.getPurpose() : NaN))
+            const keyType = Number(k.keyType ?? (typeof k.getKeyType === 'function' ? k.getKeyType() : NaN))
+            if (purpose !== 1 || keyType !== 0) continue
+            let dataHex: unknown = k.data
+            if (typeof dataHex !== 'string' && typeof k.getData === 'function') dataHex = k.getData()
+            if (typeof dataHex !== 'string') continue
+            const hex = dataHex.toLowerCase()
+            if (hex.length !== 66) continue /* hash160-normalized or unknown form */
+            let disabled: unknown = k.disabledAt
+            if (disabled === undefined && typeof k.getDisabledAt === 'function') disabled = k.getDisabledAt()
+            /* noble 2.x rejects Buffer (cross-realm Uint8Array check) — copy to a plain view. */
+            out.push({ pub: new Uint8Array(Buffer.from(hex, 'hex')), hex, active: !(disabled ?? false) })
+        }
+        this.peerPubCandidatesCache.set(peerB58, out)
+        return out
+    }
+
+    /**
+     * Resolve a direct thread's (mat, keys): the thread is keyed to the
+     * (self key, peer key) pair that CREATED it, permanently.
+     *   1. the recorded mapping (invite-scan match / creation / a previous
+     *      trial) — the fast path;
+     *   2. a one-time TRIAL: for each held mat, derive the gid + probe the
+     *      peer's message stream (20 tags: 5 weeks x j0..3) — the mat whose
+     *      gid has on-chain messages is the thread key;
+     *   3. no hit anywhere: an EXISTING state entry is an old/silent thread
+     *      → the LOWEST-keyId held mat (the oldest key created it, the
+     *      rotation case); a thread with no state entry is brand-new → the
+     *      first ACTIVE mat.
+     * Every resolution is memoized in the cache (one trial per thread).
+     */
+    private async resolveDirectThread(peerB58: string): Promise<{ mat: EncKeyMat; keys: v5.DirectKeys } | null> {
+        if (!this.ctx || !this.me) return null
+        const mats = this.encMats()
+        if (mats.length === 0) return null
+        const peer = bs58.decode(peerB58)
+
+        /* The peer's pub candidates: the recorded pub first, then ALL the
+         * peer's registered enc pubs (a thread keyed to a since-disabled
+         * peer key must keep using THAT pub). */
+        const recorded = this.cache.threadPairs?.[peerB58]
+        const pubs = await this.peerEncPubs(peerB58)
+        if (pubs.length === 0 && !recorded?.p) {
+            /* No enc keys on-chain and none recorded — the pre-F68e shape
+             * (the peerEncryptionKey cache may still hold a stale entry). */
+            const live = await this.peerEncryptionKey(peerB58)
+            if (!live) return null
+            pubs.push({ pub: live, hex: Buffer.from(live).toString('hex'), active: true })
+        }
+        const keysFor = (m: EncKeyMat, pub: Uint8Array): v5.DirectKeys =>
+            v5.deriveDirectKeys(m.priv, pub, this.me!, peer)
+
+        /* 1. The recorded pair (creation / invite scan / a previous trial). */
+        if (recorded) {
+            const m = mats.find((x) => x.keyId === recorded.k) ?? (recorded.k === -1 ? mats[0] : undefined)
+            if (m) {
+                const pub = recorded.p ? new Uint8Array(Buffer.from(recorded.p, 'hex')) : undefined
+                if (pub) return { mat: m, keys: keysFor(m, pub) }
+                /* Self side known (invite match), peer side to trial below. */
+                const hit = await this.trialThreadPair(peerB58, [m], pubs)
+                if (hit) return { mat: m, keys: keysFor(m, hit.pub) }
+                const livePub = pubs.find((p) => p.active) ?? pubs[0]
+                if (!livePub) return null
+                this.recordThreadPair(peerB58, m.keyId, livePub.hex)
+                return { mat: m, keys: keysFor(m, livePub.pub) }
+            }
+        }
+
+        /* 2. Single mat + single pub: no trial needed. */
+        if (mats.length === 1 && pubs.length === 1) {
+            this.recordThreadPair(peerB58, mats[0].keyId, pubs[0].hex)
+            return { mat: mats[0], keys: keysFor(mats[0], pubs[0].pub) }
+        }
+
+        /* 3. The one-time pair trial: probe each (mat x pub) gid for real
+         * messages on the peer's stream — the pair that checks out is the
+         * thread's true key pair (memoized forever after). */
+        const hit = await this.trialThreadPair(peerB58, mats, pubs)
+        if (hit) {
+            const m = mats.find((x) => x.keyId === hit.keyId) ?? mats[0]
+            this.recordThreadPair(peerB58, m.keyId, hit.pubHex)
+            return { mat: m, keys: keysFor(m, hit.pub) }
+        }
+
+        /* 4. No on-chain signal: an EXISTING thread is an old/silent one →
+         * (lowest held keyId x first ACTIVE peer pub) — the rotation case;
+         * a thread with no state entry is brand-new → the first ACTIVE mat. */
+        const existing = this.state?.directs.some((c) => v5.bytesEqual(c.peer, peer)) ?? false
+        const m = existing
+            ? mats.slice().sort((a, b) => a.keyId - b.keyId)[0]
+            : (this.activeEncMat() ?? mats[0])
+        const livePub = pubs.find((p) => p.active) ?? pubs[0]
+        if (!livePub) return null
+        this.recordThreadPair(peerB58, m.keyId, livePub.hex)
+        return { mat: m, keys: keysFor(m, livePub.pub) }
+    }
+
+    /** The (mat x peer-pub) gid trial: one batched query over the peer's
+     * message-stream tags for every candidate pair; returns the pair whose
+     * tags exist on-chain. Tags are unique per (key, sender, week, j). */
+    private async trialThreadPair(
+        peerB58: string,
+        mats: EncKeyMat[],
+        pubs: Array<{ pub: Uint8Array; hex: string; active: boolean }>,
+    ): Promise<{ keyId: number; pub: Uint8Array; pubHex: string } | null> {
+        if (!this.me) return null
+        const peer = bs58.decode(peerB58)
+        const week = v5.weekOf(Date.now())
+        type Cand = { keyId: number; pub: Uint8Array; pubHex: string; tags: Set<string>; sample: string }
+        const cands: Cand[] = []
+        for (const m of mats) {
+            for (const p of pubs) {
+                let keys: v5.DirectKeys
+                try {
+                    keys = v5.deriveDirectKeys(m.priv, p.pub, this.me!, peer)
+                } catch { continue }
+                const streamKey = v5.deriveStreamKey(keys.key, v5.directOwnerId(), peer)
+                const tags = new Set<string>()
+                for (let w = Math.max(0, week - 4); w <= week; w++) {
+                    for (let j = 0; j <= 3; j++) tags.add(bytesToBase64(v5.messageTag(streamKey, w, j)))
+                }
+                cands.push({ keyId: m.keyId, pub: p.pub, pubHex: p.hex, tags, sample: [...tags][0] })
+            }
+        }
+        if (cands.length === 0) return null
+        /* One batched query over ALL candidates' tags (each candidate has 20;
+         * the batch caps at the query limit — the oldest candidates first). */
+        let allTags = cands.flatMap((c) => [...c.tags])
+        if (allTags.length > QUERY_PAGE) {
+            cands.length = Math.floor(QUERY_PAGE / 20)
+            allTags = cands.flatMap((c) => [...c.tags])
+        }
+        if (allTags.length === 0) return null
+        try {
+            const rows = await this.bridgeQuery('dmMessage', [['tag', 'in', allTags]], [['tag', 'asc']], allTags.length)
+            if (rows.length === 0) return null
+            for (const c of cands) {
+                if (rows.some((r: any) => c.tags.has(String(r.tag)))) {
+                    return { keyId: c.keyId, pub: c.pub, pubHex: c.pubHex }
+                }
+            }
+        } catch { /* probe failure — fall to the heuristic */ }
+        return null
+    }
+
+    /**
+     * F68e: the ENCRYPTION private key an OWNED group was created under
+     * (the group secret + epoch keys derive from it). Resolution:
+     *   1. the recorded creating keyId (createGroup / a previous resolve);
+     *   2. an OFFLINE trial: the group's earliestKey == deriveEpochKey(
+     *      deriveGroupSecret(mat.priv, gid), b, r) — the match is exact;
+     *   3. the first ACTIVE held mat (a group created this session).
+     */
+    private async resolveOwnedGroupMat(gidB58: string): Promise<Uint8Array> {
+        const mats = this.encMats()
+        if (mats.length === 0) throw new Error('DM context not set')
+        const owned = this.cache.ownedGroups[gidB58]
+        const conv = this.findGroup(gidB58)
+        if (owned?.keyId !== undefined) {
+            const m = mats.find((x) => x.keyId === owned.keyId)
+            if (m) return m.priv
+        }
+        if (owned && conv) {
+            const gid = bs58.decode(gidB58)
+            for (const m of mats) {
+                const secret = v5.deriveGroupSecret(m.priv, gid)
+                const keyTry = v5.deriveEpochKey(secret, owned.b, owned.r)
+                if (conv.earliestKey && v5.bytesEqual(keyTry, conv.earliestKey)) {
+                    owned.keyId = m.keyId
+                    return m.priv
+                }
+            }
+        }
+        const active = this.activeEncMat() ?? mats[0]
+        return active.priv
     }
 
     /* ---------------- storage ---------------- */
@@ -198,29 +438,60 @@ export class DmService {
         }
     }
 
-    /** Load the local cache then merge the on-chain self-state (cross-device). */
+    /** Load the local cache then merge the on-chain self-state (cross-device).
+     * F68e MULTI-KEY: an identity with several held ENCRYPTION keys has ONE
+     * self-state doc PER KEY (each sealed under its own self-root — a
+     * single-key client still reads the full registry from ITS doc). Load
+     * EVERY owner doc, open each with every held root, and merge them all. */
     private async loadSelfStateFromChain(): Promise<void> {
         if (!this.contractId || !this.ctx || !this.me) return
         try {
-            const docs = await this.bridgeQuery('dmSelfState', [['$ownerId', '==', this.ctx.identityId]], null, 1)
+            const docs = await this.bridgeQuery('dmSelfState', [['$ownerId', '==', this.ctx.identityId]], null, QUERY_PAGE)
             if (docs.length === 0) {
                 // No chain state yet: adopt the local one, or start empty.
                 this.state = this.cache.state ? v5.decodeSelfState(base64ToBytes(this.cache.state)) : v5.emptySelfState()
                 if (!this.cache.state) await this.persistSelfState(false)
                 return
             }
-            const doc = docs[0]
-            this.cache.selfDocId = doc.$id
-            this.cache.selfRevision = Number(doc.$revision) || 1
-            const fields = [
-                this.bytesFrom(doc.blob),
-                doc.blob2 ? this.bytesFrom(doc.blob2) : null,
-                doc.blob3 ? this.bytesFrom(doc.blob3) : null,
-            ].filter((f): f is Uint8Array => f !== null)
-            const encPriv = wifToPrivateKey(this.ctx.encWif)
-            const selfRoot = v5.deriveSelfRoot(encPriv)
-            const chainState = v5.openSelfState(selfRoot, fields)
+            const mats = this.encMats()
             const localState = this.cache.state ? v5.decodeSelfState(base64ToBytes(this.cache.state)) : null
+            let chainState: v5.SelfState | null = null
+            for (const doc of docs) {
+                const fields = [
+                    this.bytesFrom(doc.blob),
+                    doc.blob2 ? this.bytesFrom(doc.blob2) : null,
+                    doc.blob3 ? this.bytesFrom(doc.blob3) : null,
+                ].filter((f): f is Uint8Array => f !== null)
+                let opened: v5.SelfState | null = null
+                for (const m of mats) {
+                    const selfRoot = v5.deriveSelfRoot(m.priv)
+                    try {
+                        opened = v5.openSelfState(selfRoot, fields)
+                    } catch { opened = null }
+                    if (opened) {
+                        /* This doc belongs to this key — remember the
+                         * create-or-replace handle per key. */
+                        if (!this.cache.selfDocs) this.cache.selfDocs = {}
+                        this.cache.selfDocs[String(m.keyId)] = { docId: doc.$id, revision: Number(doc.$revision) || 1 }
+                        /* The compat single-key slot mirrors the FIRST
+                         * ACTIVE held key's doc (the pre-F68e flow). */
+                        if (m.active && !this.cache.selfDocId) {
+                            this.cache.selfDocId = doc.$id
+                            this.cache.selfRevision = Number(doc.$revision) || 1
+                        }
+                        break
+                    }
+                }
+                if (opened) chainState = chainState ? mergeStates(chainState, opened) : opened
+            }
+            if (!chainState) {
+                /* None of our held keys open ANY doc — a foreign-key state
+                 * (another device sealed under a key we do not hold): start
+                 * from the local state; the persist re-seals under ours. */
+                this.state = localState ?? v5.emptySelfState()
+                this.cache.state = this.state ? bytesToBase64(v5.encodeSelfState(this.state)) : null
+                return
+            }
             this.state = mergeStates(chainState, localState)
             /* Sanity + self-heal: a direct with peer == me is
              * protocol-impossible (deriveDirectKeys refuses it) and can only
@@ -250,36 +521,66 @@ export class DmService {
     /** Write the self-state doc (create or replace), then cache it. */
     private async persistSelfState(saveLocal = true): Promise<void> {
         if (!this.state || !this.contractId || !this.ctx) return
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
-        const selfRoot = v5.deriveSelfRoot(encPriv)
-        const fields = v5.sealSelfState(selfRoot, this.state)
-        const properties: Record<string, unknown> = {
-            blob: fields[0],
-            ...(fields[1] ? { blob2: fields[1] } : {}),
-            ...(fields[2] ? { blob3: fields[2] } : {}),
-        }
-        if (!this.cache.selfDocId) {
-            const result = await v15CreateDocument(
-                this.network, this.contractId, 'dmSelfState', this.ctx.identityId, properties)
-            if (result.success) {
-                /* Record the doc id NOW (a mobile-port fix): without it every
-                 * later persist in the same session tries another CREATE and
-                 * dies on the owner-UNIQUE index — the state would only ever
-                 * reach the chain once per session. */
-                this.cache.selfDocId = result.document?.$id ?? null
-                this.cache.selfRevision = 1
+        /* F68e MULTI-KEY + THE CHAIN'S $ownerId-UNIQUE CONSTRAINT (live-proven
+         * 2026-12-15): dmSelfState allows EXACTLY ONE doc per identity — per-key
+         * docs are IMPOSSIBLE. The one doc is sealed under exactly one self-
+         * root; the LOAD side opens it with whichever held key matches. The
+         * PERSIST side therefore:
+         *   - replaces the EXISTING doc through the key slot that opened it
+         *     at load (that key can re-seal — any other seal would strand the
+         *     devices still holding the sealing key);
+         *   - creates ONE doc under the first ACTIVE held key when none of
+         *     ours opened the existing one (or none exists) — a foreign-key
+         *     state is then superseded (the registry is reconstructible:
+         *     invites re-scan, streams are on-chain — a wrong-key device
+         *     degrades to a re-scan, never to data loss). */
+        if (!this.cache.selfDocs) this.cache.selfDocs = {}
+        const mats = this.encMats()
+        const sealed = mats.filter((m) => this.cache.selfDocs![String(m.keyId)]?.docId)
+        const writers = sealed.length > 0 ? sealed : [this.activeEncMat() ?? mats[0]].filter(Boolean) as EncKeyMat[]
+        for (const m of writers) {
+            const selfRoot = v5.deriveSelfRoot(m.priv)
+            const fields = v5.sealSelfState(selfRoot, this.state)
+            const properties: Record<string, unknown> = {
+                blob: fields[0],
+                ...(fields[1] ? { blob2: fields[1] } : {}),
+                ...(fields[2] ? { blob3: fields[2] } : {}),
+            }
+            const slot = this.cache.selfDocs[String(m.keyId)]
+            if (slot?.docId) {
+                // v15ReplaceDocument takes the CURRENT revision and adds 1 internally.
+                const result = await v15ReplaceDocument(
+                    this.network, this.contractId, 'dmSelfState', slot.docId, this.ctx.identityId, properties, slot.revision)
+                if (!result.success) {
+                    console.warn('[DmV5] self-state replace rejected (stale revision?):', result.error)
+                }
+                slot.revision += 1
             } else {
-                // Two devices racing the first create: adopt theirs on the next load.
-                console.warn('[DmV5] self-state create rejected (another device?):', result.error)
+                const result = await v15CreateDocument(
+                    this.network, this.contractId, 'dmSelfState', this.ctx.identityId, properties)
+                if (result.success) {
+                    /* Record the doc id NOW (a mobile-port fix): without it
+                     * every later persist in the same session tries another
+                     * CREATE and dies on the owner-UNIQUE index — the state
+                     * would only ever reach the chain once per session. */
+                    this.cache.selfDocs[String(m.keyId)] = { docId: result.document?.$id ?? '', revision: 1 }
+                } else if (/duplicate|unique/i.test(String(result.error ?? ''))) {
+                    /* Another device (or key) owns the one doc and we cannot
+                     * open it: adopt-by-supersede is impossible without the
+                     * doc id — re-load next poll tries every held root. */
+                    console.warn('[DmV5] self-state doc exists under another key — re-scanning on next poll.')
+                } else {
+                    // Two devices racing the first create: adopt theirs on the next load.
+                    console.warn('[DmV5] self-state create rejected (another device?):', result.error)
+                }
             }
-        } else {
-            // v15ReplaceDocument takes the CURRENT revision and adds 1 internally.
-            const result = await v15ReplaceDocument(
-                this.network, this.contractId, 'dmSelfState', this.cache.selfDocId, this.ctx.identityId, properties, this.cache.selfRevision)
-            if (!result.success) {
-                console.warn('[DmV5] self-state replace rejected (stale revision?):', result.error)
+            if (m.active) {
+                const slotNow = this.cache.selfDocs[String(m.keyId)]
+                if (slotNow) {
+                    this.cache.selfDocId = slotNow.docId
+                    this.cache.selfRevision = slotNow.revision
+                }
             }
-            this.cache.selfRevision += 1
         }
         this.cache.state = bytesToBase64(v5.encodeSelfState(this.state))
         if (saveLocal) this.saveCache()
@@ -350,13 +651,13 @@ export class DmService {
         return this.state.groups.find((g) => v5.bytesEqual(g.gid, gid)) ?? null
     }
 
-    /** The conversation key of a 1:1 (both sides derive the same). */
-    private directKeys(peerB58: string): v5.DirectKeys {
+    /** The conversation key of a 1:1 (both sides derive the same) — F68e:
+     * through the thread's OWN key (resolveDirectThread). */
+    private async directKeys(peerB58: string): Promise<v5.DirectKeys> {
         if (!this.ctx) throw new Error('DM context not set')
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
-        const peerPub = this.encryptionKeyCache.get(peerB58)
-        if (!peerPub) throw new Error('Peer has no ENCRYPTION key')
-        return v5.deriveDirectKeys(encPriv, peerPub, bs58.decode(this.ctx.identityId), bs58.decode(peerB58))
+        const resolved = await this.resolveDirectThread(peerB58)
+        if (!resolved) throw new Error('Peer has no ENCRYPTION key')
+        return resolved.keys
     }
 
     /** An identity's first ACTIVE ENCRYPTION public key (purpose 1,
@@ -429,7 +730,10 @@ export class DmService {
         if (!this.ctx || !this.state || !this.me) return
         const levels = v5.bucketLevels(this.me)
         const since = this.state.inviteScanCursor || 0
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
+        /* F68e: try EVERY held key — an invite addressed to a now-disabled
+         * key still opens with that key's material, and the match RECORDS
+         * which key the thread is keyed to. */
+        const mats = this.encMats()
 
         // The drive caps queries at 100 rows — paginate until exhausted.
         const docs: any[] = []
@@ -455,7 +759,12 @@ export class DmService {
             if (!epk || !check || !sender) continue
             const createdMs = createdAtToMs(Number(doc.$createdAt) || 0)
             if (createdMs > newest) newest = createdMs
-            if (v5.isInviteForMe(encPriv, { bucket: Number(doc.bucket), epk, check }, bs58.decode(sender))) {
+            const matched = mats.find((m) =>
+                v5.isInviteForMe(m.priv, { bucket: Number(doc.bucket), epk, check }, bs58.decode(sender)))
+            if (matched) {
+                /* The invite pins MY side (the key it was addressed to); the
+                 * peer side trials on first use. */
+                this.recordThreadPair(sender, matched.keyId, '')
                 if (!v5.isBlockedInState(this.state, bs58.decode(sender)) && !this.findDirect(sender)) {
                     this.state.directs.push({
                         peer: bs58.decode(sender),
@@ -478,7 +787,6 @@ export class DmService {
     /** Group documents apply: keyrings then rosters (owner-side is derive-only). */
     private async pollGroups(): Promise<void> {
         if (!this.ctx || !this.state || !this.me) return
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
 
         for (const conv of [...this.state.groups]) {
             const gidB58 = bs58.encode(conv.gid)
@@ -497,16 +805,32 @@ export class DmService {
             // Apply a new keyring first (§5.3): unwrap my slot -> new base key.
             if (keyringDoc) {
                 const keyring = this.bytesFrom(keyringDoc.blob)
-                const ownerPub = await this.peerEncryptionKey(bs58.encode(conv.owner))
-                if (keyring && ownerPub) {
-                    const baseKey = v5.openKeyringSlot(keyring, {
-                        myPrivateKey: encPriv,
-                        otherPublicKey: ownerPub,
-                        gid: conv.gid,
-                        ownerId: conv.owner,
-                        memberId: this.me,
-                        b: conv.earliestEpoch.b + 1,
-                    })
+                if (keyring) {
+                    /* F68e: the slot pad is ECDH(my thread key, owner pub) —
+                     * try every (held key x owner pub) pair; the one that
+                     * opens is the member key this group knows me by (the
+                     * owner's pub may itself have rotated since the grant). */
+                    const ownerB58 = bs58.encode(conv.owner)
+                    const ownerPubs = await this.peerEncPubs(ownerB58)
+                    const livePub = await this.peerEncryptionKey(ownerB58)
+                    const pubs = ownerPubs.length > 0
+                        ? ownerPubs.map((p) => p.pub)
+                        : (livePub ? [livePub] : [])
+                    let baseKey: Uint8Array | null = null
+                    outer:
+                    for (const pub of pubs) {
+                        for (const m of this.encMats()) {
+                            baseKey = v5.openKeyringSlot(keyring, {
+                                myPrivateKey: m.priv,
+                                otherPublicKey: pub,
+                                gid: conv.gid,
+                                ownerId: conv.owner,
+                                memberId: this.me,
+                                b: conv.earliestEpoch.b + 1,
+                            })
+                            if (baseKey) break outer
+                        }
+                    }
                     if (baseKey) {
                         conv.earliestEpoch = { b: conv.earliestEpoch.b + 1, r: 0 }
                         conv.earliestKey = baseKey
@@ -579,13 +903,12 @@ export class DmService {
             }
         }
 
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
         for (const conv of this.state.directs) {
             const peerB58 = bs58.encode(conv.peer)
-            const peerPub = await this.peerEncryptionKey(peerB58)
-            if (!peerPub) continue
-            const keys = v5.deriveDirectKeys(encPriv, peerPub, this.me, conv.peer)
-            wantFor(keys.key, null, bs58.encode(keys.gid), [this.me, conv.peer], conv.readAt)
+            /* F68e: each direct through ITS OWN key (resolveDirectThread). */
+            const resolved = await this.resolveDirectThread(peerB58)
+            if (!resolved) continue
+            wantFor(resolved.keys.key, null, bs58.encode(resolved.keys.gid), [this.me, conv.peer], conv.readAt)
         }
         for (const conv of this.state.groups) {
             const roster = this.cache.memberRosters[bs58.encode(conv.gid)]
@@ -771,12 +1094,11 @@ export class DmService {
         return out.sort((a, b) => b.updatedAt - a.updatedAt)
     }
 
-    /** A direct conversation id (the gid). */
+    /** A direct conversation id (the gid) — F68e: through the thread's OWN
+     * key (resolveDirectThread). */
     private async directConvId(peerB58: string): Promise<string | null> {
         try {
-            const peerPub = await this.peerEncryptionKey(peerB58)
-            if (!peerPub || !this.ctx || !this.me) return null
-            const keys = v5.deriveDirectKeys(wifToPrivateKey(this.ctx.encWif), peerPub, this.me, bs58.decode(peerB58))
+            const keys = await this.directKeys(peerB58)
             return bs58.encode(keys.gid)
         } catch {
             return null
@@ -792,11 +1114,22 @@ export class DmService {
         if (!this.ctx || !this.state || !this.contractId || !this.me) throw new Error('DM context not set')
         const peerPub = await this.peerEncryptionKey(participantId)
         if (!peerPub) throw new Error('That identity has no ENCRYPTION key registered')
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
-        const keys = v5.deriveDirectKeys(encPriv, peerPub, this.me, bs58.decode(participantId))
+        /* F68e: an EXISTING thread uses ITS key; a NEW thread uses the first
+         * ACTIVE held key (the new-thread policy) and records the mapping. */
+        const existing = this.findDirect(participantId)
+        let keys: v5.DirectKeys
+        if (existing) {
+            const resolved = await this.resolveDirectThread(participantId)
+            if (!resolved) throw new Error('Could not resolve this conversation\'s key')
+            keys = resolved.keys
+        } else {
+            const mat = this.activeEncMat()
+            if (!mat) throw new Error('No active ENCRYPTION key in this session — reads work, but new chats need the active key (add it under Settings → Keys).')
+            keys = v5.deriveDirectKeys(mat.priv, peerPub, this.me, bs58.decode(participantId))
+            this.recordThreadPair(participantId, mat.keyId, Buffer.from(peerPub).toString('hex'))
+        }
         const conversationId = bs58.encode(keys.gid)
 
-        const existing = this.findDirect(participantId)
         if (!existing) {
             // First contact: one invite (§5.1), then the conversation entry.
             const invite = v5.createInvite({
@@ -860,11 +1193,11 @@ export class DmService {
         await this.ensureLoaded()
         if (!this.ctx || !this.state || !this.contractId || !this.me) throw new Error('DM context not set')
         const { conversationId } = await this.getOrCreateConversation(recipientId)
-        const peerPub = await this.peerEncryptionKey(recipientId)
-        if (!peerPub) throw new Error('That identity has no ENCRYPTION key registered')
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
-        const keys = v5.deriveDirectKeys(encPriv, peerPub, this.me, bs58.decode(recipientId))
-        return this.sendOnStream(keys.key, null, conversationId, content, this.me, recipientId)
+        /* F68e: the reply rides the thread's OWN key so the peer's side of
+         * the static-static pair stays consistent. */
+        const resolved = await this.resolveDirectThread(recipientId)
+        if (!resolved) throw new Error('Could not resolve this conversation\'s key')
+        return this.sendOnStream(resolved.keys.key, null, conversationId, content, this.me, recipientId)
     }
 
     /** Send a text on a group conversation (any member). */
@@ -999,7 +1332,11 @@ export class DmService {
         if (!this.ctx || !this.state || !this.contractId || !this.me) throw new Error('DM context not set')
         if (memberIds.length + 1 > v5.MAX_GROUP_MEMBERS) throw new Error('Too many members')
 
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
+        /* F68e: a NEW group is created under the first ACTIVE held key (the
+         * group gid + secret derive from its self-root/private key). */
+        const mat = this.activeEncMat()
+        if (!mat) throw new Error('No active ENCRYPTION key in this session — add it under Settings → Keys first.')
+        const encPriv = mat.priv
         const selfRoot = v5.deriveSelfRoot(encPriv)
 
         // n is never reused (§4.4).
@@ -1032,7 +1369,7 @@ export class DmService {
                         anchorChangedAt: Date.now(),
                     })
                     const gidB58 = bs58.encode(gidTry)
-                    this.cache.ownedGroups[gidB58] = { name, members: [...memberIds], b: 0, r: 0, docId: rosterDocId, revision: 1 }
+                    this.cache.ownedGroups[gidB58] = { name, members: [...memberIds], b: 0, r: 0, docId: rosterDocId, revision: 1, keyId: mat.keyId }
                     this.cache.threads[gidB58] = []
                     this.state.nextGroupNumber = n + 1
                     await this.persistSelfState()
@@ -1059,8 +1396,9 @@ export class DmService {
         if (!this.ctx || !this.state || !this.contractId || !this.me) return
         const memberPub = await this.peerEncryptionKey(memberId)
         if (!memberPub) throw new Error('A member has no ENCRYPTION key registered')
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
-        const keys = v5.deriveDirectKeys(encPriv, memberPub, this.me, bs58.decode(memberId))
+        /* F68e: the member 1:1 through ITS key (a new one through the
+         * active mat — resolveDirectThread handles both). */
+        const keys = await this.directKeys(memberId)
         const conversationId = bs58.encode(keys.gid)
 
         if (!this.findDirect(memberId)) {
@@ -1091,7 +1429,9 @@ export class DmService {
         const owned = this.cache.ownedGroups[gidB58]
         if (!owned) throw new Error('Only the owner can add members')
         if (owned.members.includes(memberId)) return
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
+        /* F68e: an EXISTING owned group keeps ITS creating key (the group
+         * secret derives from it); resolve by recorded keyId or trial. */
+        const encPriv = await this.resolveOwnedGroupMat(gidB58)
         const gid = bs58.decode(gidB58)
         const secret = v5.deriveGroupSecret(encPriv, gid)
         const { b, r } = owned
@@ -1121,7 +1461,7 @@ export class DmService {
         if (!this.ctx || !this.state || !this.contractId || !this.me) throw new Error('DM context not set')
         const owned = this.cache.ownedGroups[gidB58]
         if (!owned) throw new Error('Only the owner can remove members')
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
+        const encPriv = await this.resolveOwnedGroupMat(gidB58)
         const gid = bs58.decode(gidB58)
         const secret = v5.deriveGroupSecret(encPriv, gid)
         const newB = owned.b + 1
@@ -1176,8 +1516,8 @@ export class DmService {
         if (!this.ctx || !this.state || !this.contractId || !this.me) return
         const memberPub = await this.peerEncryptionKey(memberId)
         if (!memberPub) throw new Error('That identity has no ENCRYPTION key registered')
-        const encPriv = wifToPrivateKey(this.ctx.encWif)
-        const keys = v5.deriveDirectKeys(encPriv, memberPub, this.me, bs58.decode(memberId))
+        /* F68e: the grant rides the member 1:1's OWN thread key. */
+        const keys = await this.directKeys(memberId)
         const streamKey = v5.deriveStreamKey(keys.key, v5.directOwnerId(), this.me)
         const keyB64 = bytesToBase64(streamKey)
         const week = v5.weekOf(Date.now())
@@ -1204,6 +1544,11 @@ export class DmService {
     /** Read access to the local thread cache for tests + the UI. */
     get localThreads(): Record<string, DmMessage[]> {
         return this.cache.threads
+    }
+
+    /** F68e test accessor: the per-thread (keyId, peer pub) records. */
+    get threadKeyMap(): Record<string, { k: number; p: string }> {
+        return this.cache.threadPairs ?? {}
     }
 }
 
@@ -1295,49 +1640,71 @@ export async function resolveDmContext(
 ): Promise<DmContextResolution> {
     if (typeof window === 'undefined') return { ok: false, reason: 'no-identity' }
 
-    /* The identity's FIRST registered ENCRYPTION key — what peers address. */
-    let firstEnc: { keyId: number; dataHex: string | null } | null = null
+    /* F68e MULTI-KEY: enumerate EVERY registered ENCRYPTION key (active AND
+     * disabled — a disabled key still decrypts the threads it created) with
+     * its RAW 33-byte hex, then collect the private material the session
+     * holds for EACH: the keystore per key, the legacy connect WIF, and the
+     * phrase-derived slots. */
+    let targets: Array<{ keyId: number; dataHex: string; active: boolean }> = []
     try {
         const registered = await fetchRegisteredKeys(network, identityId)
         const isEnc = (k: any) =>
             (String(k.purpose).toUpperCase() === 'ENCRYPTION' || k.purpose === 1)
             && (String(k.keyType).toUpperCase() === 'ECDSA_SECP256K1' || k.keyType === 0)
-        const encKeys = registered.filter((k) => isEnc(k) && !isDisabled(k))
-        const first = encKeys[0]
-        if (first) {
+        for (const k of registered.filter(isEnc)) {
             /* fetchRegisteredKeys normalizes 66-char raw keys to hash160 for
              * comparability — for the ENCRYPTION key we need the RAW 33-byte
              * compressed key. Re-read it from the identity directly. */
-            firstEnc = { keyId: first.keyId, dataHex: await rawEncryptionKeyHex(network, identityId, first.keyId) }
+            const dataHex = await rawEncryptionKeyHex(network, identityId, k.keyId)
+            if (dataHex) targets.push({ keyId: k.keyId, dataHex: dataHex.toLowerCase(), active: !isDisabled(k) })
         }
     } catch (e: any) {
         return { ok: false, reason: 'no-identity', detail: e?.message || String(e) }
     }
-    if (!firstEnc?.dataHex) {
+    if (targets.length === 0) {
         return { ok: false, reason: 'no-registered-encryption-key' }
     }
-    const expectedHex = firstEnc.dataHex.toLowerCase()
 
-    const materialMatches = (wif: string): boolean => {
+    const targetFor = (wif: string) => {
         try {
-            return Buffer.from(wifToPublicKey(wif)).toString('hex').toLowerCase() === expectedHex
+            const pubHex = Buffer.from(wifToPublicKey(wif)).toString('hex').toLowerCase()
+            return targets.find((t) => t.dataHex === pubHex) ?? null
         } catch {
-            return false
+            return null
         }
     }
+    const held: EncKeyMat[] = []
+    const heldIds = new Set<number>()
+    const addHeld = (wif: string, keyId: number, active: boolean) => {
+        if (heldIds.has(keyId)) return
+        heldIds.add(keyId)
+        held.push({ keyId, wif, priv: wifToPrivateKey(wif), active })
+    }
+    let sawCandidateWif = false
 
-    /* 1. The session keystore. */
+    /* 1a. The session keystore — EVERY loaded ENCRYPTION key (per keyId). */
+    for (const t of targets) {
+        try {
+            const wif = await getSessionKeyWif(identityId, t.keyId)
+            if (wif && targetFor(wif)?.keyId === t.keyId) addHeld(wif, t.keyId, t.active)
+            else if (wif) sawCandidateWif = true
+        } catch { /* fall through */ }
+    }
+    /* 1b. The legacy connect WIF (the F55 pk_<identityId> slot). */
     try {
         const keystoreWif = await getSessionWifForPurpose(network, identityId, 'ENCRYPTION', 1)
         if (keystoreWif) {
-            if (materialMatches(keystoreWif)) return { ok: true, context: { identityId, encWif: keystoreWif } }
-            return { ok: false, reason: 'material-mismatch', detail: 'The loaded ENCRYPTION key does not match the identity\'s first registered ENCRYPTION key.' }
+            sawCandidateWif = true
+            const t = targetFor(keystoreWif)
+            if (t) addHeld(keystoreWif, t.keyId, t.active)
         }
     } catch { /* fall through */ }
 
-    /* 2. The recovery phrase (standard n=4, then the F64 extended slots). */
+    /* 2. The recovery phrase (standard n=4, then the F64 extended slots) —
+     * every slot that material-matches ANY registered enc key is held. */
     const mnemonic = getMnemonic()
     if (mnemonic) {
+        sawCandidateWif = true
         const idx = getIdentityIdx()
         const coin = network === 'mainnet' ? 5 : 1
         const { WasmSdk } = await import('../dash-wasm/wasm_sdk')
@@ -1347,18 +1714,35 @@ export async function resolveDmContext(
                 const derived = WasmSdk.deriveKeyFromSeedWithPath({
                     mnemonic, passphrase: undefined, path, network,
                 })
-                if (materialMatches(derived.privateKeyWif)) {
-                    return { ok: true, context: { identityId, encWif: derived.privateKeyWif } }
-                }
+                const t = targetFor(derived.privateKeyWif)
+                if (t) addHeld(derived.privateKeyWif, t.keyId, t.active)
             } catch { /* try the next slot */ }
-        }
-        return {
-            ok: false, reason: 'material-mismatch',
-            detail: 'This recovery phrase does not control the ENCRYPTION key registered on this identity.',
         }
     }
 
-    /* 3. Neither — the WIF-only session needs the ENCRYPTION WIF loaded. */
+    /* 3. Assemble the multi-key context (registered keyId order). */
+    if (held.length > 0) {
+        held.sort((a, b) => a.keyId - b.keyId)
+        const firstActive = held.find((m) => m.active)
+        return {
+            ok: true,
+            context: {
+                identityId,
+                encWif: firstActive?.wif ?? '',
+                encKeys: held,
+            },
+        }
+    }
+
+    /* 4. Honest failures: a WIF/phrase was PRESENT but matched nothing →
+     * material-mismatch; nothing at all → the WIF-only session needs the
+     * ENCRYPTION WIF loaded. */
+    if (sawCandidateWif) {
+        return {
+            ok: false, reason: 'material-mismatch',
+            detail: 'The loaded ENCRYPTION key does not match any ENCRYPTION key registered on this identity.',
+        }
+    }
     return { ok: false, reason: 'no-session-encryption-key' }
 }
 
