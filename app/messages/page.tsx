@@ -148,6 +148,11 @@ function MessagesPage() {
 
     const activeConversation = conversations.find((c) => c.id === activeId) ?? null
 
+    /* §4 (the owner's directive): the PERMANENT disabled-key banner — a
+     * slim amber strip on conversations where EITHER party's key is
+     * disabled, always rendered, never dismissible, never blocks. */
+    const [keyBanner, setKeyBanner] = useState<string | null>(null)
+
     /* ---------------- the engine setup + poll ---------------- */
     useEffect(() => {
         if (!user?.identityId) return
@@ -206,6 +211,32 @@ function MessagesPage() {
         return () => clearInterval(timer)
     }, [dmStatus, runPoll])
 
+    /* The banner text follows the active thread (its pair may differ from
+     * the peer's other thread post-supersede). */
+    useEffect(() => {
+        if (!activeConversation || activeConversation.isGroup || dmStatus !== 'ready') {
+            setKeyBanner(null)
+            return
+        }
+        let cancelled = false
+        void (async () => {
+            const st = await dmService.threadKeyStatus(activeConversation.participantId, activeConversation.id)
+            if (cancelled) return
+            if (!st || (!st.myDisabled && !st.peerDisabled)) {
+                setKeyBanner(null)
+                return
+            }
+            const name = peerNames[activeConversation.participantId]
+            const label = name ? `@${name}` : `Identity ${activeConversation.participantId.slice(0, 14)}…`
+            setKeyBanner(
+                st.myDisabled && st.peerDisabled ? 'Disabled keys — both'
+                    : st.peerDisabled ? `${label} has a DISABLED Key`
+                        : 'Disabled key — yours')
+        })()
+        return () => { cancelled = true }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeId, dmStatus, conversations, peerNames])
+
     /* Mark read when a conversation is open. */
     useEffect(() => {
         if (!activeId || dmStatus !== 'ready') return
@@ -263,7 +294,11 @@ function MessagesPage() {
             if (activeConversation.isGroup) {
                 await dmService.sendGroupMessage(activeConversation.id, content)
             } else {
-                await dmService.sendMessage(activeConversation.participantId, content)
+                /* §5.3: the ACTIVE-THREAD send rides the thread's OWN pair —
+                 * a reply in a superseded (banner-marked) thread stays on the
+                 * old pair; the new-chat path (handleStartChat → sendMessage)
+                 * is the supersede-aware one. */
+                await dmService.sendMessageInConversation(activeConversation.id, content)
             }
             await runPoll()
         } catch (e: any) {
@@ -538,6 +573,12 @@ function MessagesPage() {
                                                 )}
                                             </div>
                                         </div>
+                                        {!activeConversation.isGroup && keyBanner && (
+                                            <div className="flex items-center gap-2 px-4 py-1.5 bg-amber-50 dark:bg-amber-900/30 border-b border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-xs">
+                                                <KeyIcon className="h-3.5 w-3.5 shrink-0" />
+                                                <span>{keyBanner}</span>
+                                            </div>
+                                        )}
                                         <div className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[calc(100vh-360px)]">
                                             {thread.length === 0 && (
                                                 <p className="text-center text-sm text-gray-400 py-8">

@@ -119,10 +119,13 @@ interface LocalCache {
     ownedGroups: Record<string, { name: string; members: string[]; b: number; r: number; docId: string; revision: number; keyId?: number }>
     /** gid base58 -> member-side roster snapshot. */
     memberRosters: Record<string, { name: string; members: string[]; b: number; r: number; ended: boolean; docId: string; revision: number }>
-    /** F68e MULTI-KEY: peerB58 -> the (self keyId, peer pub) pair the
-     * direct thread is keyed to. k from the invite-scan match / the trial /
-     * creation; p = the peer's 33-byte pub hex ('' = self side known, peer
-     * side still to trial). Absent = unresolved (trial on next use). */
+    /** F68e MULTI-KEY, §5.3 ROW-SCOPED: the (self keyId, peer pub) pair a
+     * direct thread row is keyed to. k from the invite-scan match / the
+     * trial / creation; p = the peer's 33-byte pub hex ('' = self side
+     * known, peer side still to trial). The KEY is row-scoped: the bare
+     * peerB58 = the peer's FIRST state row (the legacy single-thread
+     * shape); `${peerB58}#${rowIdx}` = subsequent rows — a superseded peer
+     * carries ONE row PER thread. Absent = unresolved (trial on next use). */
     threadPairs?: Record<string, { k: number; p: string }>
     /** F68e MULTI-KEY: keyId -> the per-key self-state doc (each enc key
      * seals the SAME merged state under its OWN self-root; a single-key
@@ -230,12 +233,37 @@ export class DmService {
         return this.encMats().find((m) => m.active) ?? null
     }
 
-    private recordThreadPair(peerB58: string, k: number, p: string): void {
+    /** The cache key of a row's pin: row 0 keeps the legacy BARE peer key
+     * (every pre-supersede record + the single-thread tests); rows 1+ ride
+     * `peer#N` — one thread per row (§5.3). */
+    private pinKeyFor(peerB58: string, rowIdx: number): string {
+        return rowIdx === 0 ? peerB58 : `${peerB58}#${rowIdx}`
+    }
+
+    /** The state's direct rows for a peer, in array order (= creation
+     * order: the oldest thread first, supersede-fresh rows appended). */
+    private rowsForPeer(peerB58: string): v5.DirectConversation[] {
+        if (!this.state) return []
+        const peer = bs58.decode(peerB58)
+        return this.state.directs.filter((c) => v5.bytesEqual(c.peer, peer))
+    }
+
+    private recordThreadPair(peerB58: string, k: number, p: string, rowIdx = 0): void {
         if (!this.cache.threadPairs) this.cache.threadPairs = {}
-        const prev = this.cache.threadPairs[peerB58]
+        const key = this.pinKeyFor(peerB58, rowIdx)
+        const prev = this.cache.threadPairs[key]
         /* Never clobber a resolved peer side with an unknown one. */
         const peerHex = p || prev?.p || ''
-        this.cache.threadPairs[peerB58] = { k, p: peerHex }
+        this.cache.threadPairs[key] = { k, p: peerHex }
+    }
+
+    /** Is the peer's PINNED pub a registered-DISABLED key? An unregistered
+     * or unknown pub is NOT provably stale → false (best-effort, §4). */
+    private async peerPubDisabled(peerB58: string, pubHex: string): Promise<boolean> {
+        if (!pubHex) return false
+        const pubs = await this.peerEncPubs(peerB58)
+        const hit = pubs.find((x) => x.hex === pubHex)
+        return hit ? !hit.active : false
     }
 
     /** ALL the peer's registered ENCRYPTION pubs (ACTIVE + DISABLED — an
@@ -255,10 +283,9 @@ export class DmService {
             if (typeof dataHex !== 'string') continue
             const hex = dataHex.toLowerCase()
             if (hex.length !== 66) continue /* hash160-normalized or unknown form */
-            let disabled: unknown = k.disabledAt
-            if (disabled === undefined && typeof k.getDisabledAt === 'function') disabled = k.getDisabledAt()
+            /* isDisabled triple-normalizes the transport shapes (§1). */
             /* noble 2.x rejects Buffer (cross-realm Uint8Array check) — copy to a plain view. */
-            out.push({ pub: new Uint8Array(Buffer.from(hex, 'hex')), hex, active: !(disabled ?? false) })
+            out.push({ pub: new Uint8Array(Buffer.from(hex, 'hex')), hex, active: !isDisabled(k) })
         }
         this.peerPubCandidatesCache.set(peerB58, out)
         return out
@@ -277,17 +304,34 @@ export class DmService {
      *      rotation case); a thread with no state entry is brand-new → the
      *      first ACTIVE mat.
      * Every resolution is memoized in the cache (one trial per thread).
+     * §5.3 ROW-SCOPED: a superseded peer carries ONE row PER thread — the
+     * rowIdx selects which; resolveDirectThread = the peer's row 0 (the
+     * legacy single-thread view every pre-supersede caller uses).
      */
     private async resolveDirectThread(peerB58: string): Promise<{ mat: EncKeyMat; keys: v5.DirectKeys } | null> {
+        const r = await this.resolveRowThread(peerB58, 0)
+        return r ? { mat: r.mat, keys: r.keys } : null
+    }
+
+    private async resolveRowThread(peerB58: string, rowIdx: number): Promise<{ mat: EncKeyMat; keys: v5.DirectKeys; pair: { k: number; p: string } } | null> {
         if (!this.ctx || !this.me) return null
         const mats = this.encMats()
         if (mats.length === 0) return null
+        const rows = this.rowsForPeer(peerB58)
+        if (rowIdx > 0 && rowIdx >= rows.length) return null
         const peer = bs58.decode(peerB58)
+
+        /* §5.3: an unpinned row on a MULTI-row peer needs the joint
+         * attribution (fresh device / a row added by another client). */
+        let recorded = this.cache.threadPairs?.[this.pinKeyFor(peerB58, rowIdx)]
+        if (!recorded && rows.length > 1) {
+            await this.attributeRows(peerB58)
+            recorded = this.cache.threadPairs?.[this.pinKeyFor(peerB58, rowIdx)]
+        }
 
         /* The peer's pub candidates: the recorded pub first, then ALL the
          * peer's registered enc pubs (a thread keyed to a since-disabled
          * peer key must keep using THAT pub). */
-        const recorded = this.cache.threadPairs?.[peerB58]
         const pubs = await this.peerEncPubs(peerB58)
         if (pubs.length === 0 && !recorded?.p) {
             /* No enc keys on-chain and none recorded — the pre-F68e shape
@@ -304,21 +348,24 @@ export class DmService {
             const m = mats.find((x) => x.keyId === recorded.k) ?? (recorded.k === -1 ? mats[0] : undefined)
             if (m) {
                 const pub = recorded.p ? new Uint8Array(Buffer.from(recorded.p, 'hex')) : undefined
-                if (pub) return { mat: m, keys: keysFor(m, pub) }
+                if (pub) return { mat: m, keys: keysFor(m, pub), pair: { k: m.keyId, p: recorded.p } }
                 /* Self side known (invite match), peer side to trial below. */
                 const hit = await this.trialThreadPair(peerB58, [m], pubs)
-                if (hit) return { mat: m, keys: keysFor(m, hit.pub) }
+                if (hit) {
+                    this.recordThreadPair(peerB58, m.keyId, hit.pubHex, rowIdx)
+                    return { mat: m, keys: keysFor(m, hit.pub), pair: { k: m.keyId, p: hit.pubHex } }
+                }
                 const livePub = pubs.find((p) => p.active) ?? pubs[0]
                 if (!livePub) return null
-                this.recordThreadPair(peerB58, m.keyId, livePub.hex)
-                return { mat: m, keys: keysFor(m, livePub.pub) }
+                this.recordThreadPair(peerB58, m.keyId, livePub.hex, rowIdx)
+                return { mat: m, keys: keysFor(m, livePub.pub), pair: { k: m.keyId, p: livePub.hex } }
             }
         }
 
         /* 2. Single mat + single pub: no trial needed. */
         if (mats.length === 1 && pubs.length === 1) {
-            this.recordThreadPair(peerB58, mats[0].keyId, pubs[0].hex)
-            return { mat: mats[0], keys: keysFor(mats[0], pubs[0].pub) }
+            this.recordThreadPair(peerB58, mats[0].keyId, pubs[0].hex, rowIdx)
+            return { mat: mats[0], keys: keysFor(mats[0], pubs[0].pub), pair: { k: mats[0].keyId, p: pubs[0].hex } }
         }
 
         /* 3. The one-time pair trial: probe each (mat x pub) gid for real
@@ -327,35 +374,93 @@ export class DmService {
         const hit = await this.trialThreadPair(peerB58, mats, pubs)
         if (hit) {
             const m = mats.find((x) => x.keyId === hit.keyId) ?? mats[0]
-            this.recordThreadPair(peerB58, m.keyId, hit.pubHex)
-            return { mat: m, keys: keysFor(m, hit.pub) }
+            this.recordThreadPair(peerB58, m.keyId, hit.pubHex, rowIdx)
+            return { mat: m, keys: keysFor(m, hit.pub), pair: { k: m.keyId, p: hit.pubHex } }
         }
 
-        /* 4. No on-chain signal: an EXISTING thread is an old/silent one →
+        /* 4. No on-chain signal: an EXISTING row 0 is an old/silent thread →
          * (lowest held keyId x first ACTIVE peer pub) — the rotation case;
-         * a thread with no state entry is brand-new → the first ACTIVE mat. */
-        const existing = this.state?.directs.some((c) => v5.bytesEqual(c.peer, peer)) ?? false
+         * later rows are supersede-fresh → the first ACTIVE pair; a thread
+         * with no state entry is brand-new → the first ACTIVE mat. */
+        const existing = rowIdx < rows.length
         const m = existing
-            ? mats.slice().sort((a, b) => a.keyId - b.keyId)[0]
+            ? (rowIdx === 0
+                ? mats.slice().sort((a, b) => a.keyId - b.keyId)[0]
+                : this.activeEncMat() ?? mats.slice().sort((a, b) => a.keyId - b.keyId)[0])
             : (this.activeEncMat() ?? mats[0])
         const livePub = pubs.find((p) => p.active) ?? pubs[0]
         if (!livePub) return null
-        this.recordThreadPair(peerB58, m.keyId, livePub.hex)
-        return { mat: m, keys: keysFor(m, livePub.pub) }
+        this.recordThreadPair(peerB58, m.keyId, livePub.hex, rowIdx)
+        return { mat: m, keys: keysFor(m, livePub.pub), pair: { k: m.keyId, p: livePub.hex } }
     }
 
-    /** The (mat x peer-pub) gid trial: one batched query over the peer's
-     * message-stream tags for every candidate pair; returns the pair whose
-     * tags exist on-chain. Tags are unique per (key, sender, week, j). */
+    /**
+     * §5.3 (the mobile's pair-discovery): attribute a superseded peer's
+     * ROWS to (self key, peer pub) pairs JOINTLY — the recorded pairs
+     * first, then ONE batched trial over all candidate pairs, assigning
+     * rows (creation order) to hits (history depth: the oldest row gets
+     * the deepest pair). Leftover rows fall to the heuristics at resolve
+     * time. Only the UNPINNED rows are attributed.
+     */
+    private async attributeRows(peerB58: string): Promise<void> {
+        const rows = this.rowsForPeer(peerB58)
+        if (rows.length <= 1) return
+        const mats = this.encMats()
+        if (mats.length === 0) return
+        const pinned: Array<{ k: number; p: string } | undefined> =
+            rows.map((_, i) => this.cache.threadPairs?.[this.pinKeyFor(peerB58, i)])
+        const todo: number[] = []
+        rows.forEach((_, i) => { if (!pinned[i]) todo.push(i) })
+        if (todo.length === 0) return
+        const pubs = await this.peerEncPubs(peerB58)
+        if (pubs.length === 0) return /* unresolvable now — the row resolver retries */
+        const hits = await this.trialThreadPairs(peerB58, mats, pubs)
+        const taken = new Set(pinned.filter(Boolean).map((x) => `${x!.k}:${x!.p}`))
+        const byDepth = hits
+            .filter((h) => !taken.has(`${h.keyId}:${h.pubHex}`))
+            .sort((a, b) => b.hits - a.hits)
+        for (const rowIdx of todo) {
+            const hit = byDepth.shift()
+            const m = hit ? mats.find((x) => x.keyId === hit.keyId) : null
+            if (hit && m) {
+                this.recordThreadPair(peerB58, m.keyId, hit.pubHex, rowIdx)
+            } else {
+                /* No on-chain evidence for this row: row 0 is the old/silent
+                 * thread (lowest held keyId); later rows are supersede-fresh
+                 * (the first ACTIVE pair). */
+                const mat = rowIdx === 0
+                    ? mats.slice().sort((a, b) => a.keyId - b.keyId)[0]
+                    : this.activeEncMat() ?? mats.slice().sort((a, b) => a.keyId - b.keyId)[0]
+                const livePub = pubs.find((p) => p.active) ?? pubs[0]
+                if (livePub) this.recordThreadPair(peerB58, mat.keyId, livePub.hex, rowIdx)
+            }
+        }
+    }
+
+    /** The (mat x peer-pub) gid trial — the FIRST hitting pair in candidate
+     * order (the single-thread probe; §3 of the mobile's ladder). */
     private async trialThreadPair(
         peerB58: string,
         mats: EncKeyMat[],
         pubs: Array<{ pub: Uint8Array; hex: string; active: boolean }>,
     ): Promise<{ keyId: number; pub: Uint8Array; pubHex: string } | null> {
-        if (!this.me) return null
+        const hits = await this.trialThreadPairs(peerB58, mats, pubs)
+        return hits[0] ?? null
+    }
+
+    /** §5.3: ALL hitting pairs with their tag-hit counts (the joint
+     * attribution's depth signal — a pair with more on-chain tags is the
+     * older thread). Candidates batch at the drive's per-query cap. Tags
+     * are unique per (key, sender, week, j); one query per 5 candidates. */
+    private async trialThreadPairs(
+        peerB58: string,
+        mats: EncKeyMat[],
+        pubs: Array<{ pub: Uint8Array; hex: string; active: boolean }>,
+    ): Promise<Array<{ keyId: number; pub: Uint8Array; pubHex: string; hits: number }>> {
+        if (!this.me) return []
         const peer = bs58.decode(peerB58)
         const week = v5.weekOf(Date.now())
-        type Cand = { keyId: number; pub: Uint8Array; pubHex: string; tags: Set<string>; sample: string }
+        type Cand = { keyId: number; pub: Uint8Array; pubHex: string; tags: Set<string> }
         const cands: Cand[] = []
         for (const m of mats) {
             for (const p of pubs) {
@@ -368,28 +473,29 @@ export class DmService {
                 for (let w = Math.max(0, week - 4); w <= week; w++) {
                     for (let j = 0; j <= 3; j++) tags.add(bytesToBase64(v5.messageTag(streamKey, w, j)))
                 }
-                cands.push({ keyId: m.keyId, pub: p.pub, pubHex: p.hex, tags, sample: [...tags][0] })
+                cands.push({ keyId: m.keyId, pub: p.pub, pubHex: p.hex, tags })
             }
         }
-        if (cands.length === 0) return null
-        /* One batched query over ALL candidates' tags (each candidate has 20;
-         * the batch caps at the query limit — the oldest candidates first). */
-        let allTags = cands.flatMap((c) => [...c.tags])
-        if (allTags.length > QUERY_PAGE) {
-            cands.length = Math.floor(QUERY_PAGE / 20)
-            allTags = cands.flatMap((c) => [...c.tags])
-        }
-        if (allTags.length === 0) return null
-        try {
-            const rows = await this.bridgeQuery('dmMessage', [['tag', 'in', allTags]], [['tag', 'asc']], allTags.length)
-            if (rows.length === 0) return null
-            for (const c of cands) {
-                if (rows.some((r: any) => c.tags.has(String(r.tag)))) {
-                    return { keyId: c.keyId, pub: c.pub, pubHex: c.pubHex }
+        if (cands.length === 0) return []
+        /* One batched query per 5 candidates (each carries 20 tags; the
+         * batch caps at the drive's per-query limit). */
+        const out = new Map<number, { keyId: number; pub: Uint8Array; pubHex: string; hits: number }>()
+        const BATCH = Math.max(1, Math.floor(QUERY_PAGE / 20))
+        for (let base = 0; base < cands.length; base += BATCH) {
+            const slice = cands.slice(base, base + BATCH)
+            const allTags = slice.flatMap((c) => [...c.tags])
+            if (allTags.length === 0) continue
+            try {
+                const rows = await this.bridgeQuery('dmMessage', [['tag', 'in', allTags]], [['tag', 'asc']], allTags.length)
+                if (rows.length === 0) continue
+                for (const [i, c] of slice.entries()) {
+                    const n = rows.filter((r: any) => c.tags.has(String(r.tag))).length
+                    if (n > 0) out.set(base + i, { keyId: c.keyId, pub: c.pub, pubHex: c.pubHex, hits: n })
                 }
-            }
-        } catch { /* probe failure — fall to the heuristic */ }
-        return null
+            } catch { /* probe failure — fall to the heuristic */ }
+        }
+        /* Candidate-order list (mats x pubs iteration order). */
+        return [...out.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)
     }
 
     /**
@@ -697,7 +803,7 @@ export class DmService {
                 keyTypeNumber: p.keyTypeNumber ?? p.getType?.(),
                 purpose: p.purpose ?? p.getPurpose?.(),
                 data: p.data ?? p.getData?.(),
-                disabledAt: p.disabledAt ?? p.getDisabledAt?.(),
+                disabledAt: p.disabledAt ?? p.disabled_at ?? p.getDisabledAt?.(),
             })
             const enc = publicKeys.map(pick).find((p: any) =>
                 (p.keyType === 'ECDSA_SECP256K1' || p.keyTypeNumber === 0 || p.keyType === 0)
@@ -724,6 +830,12 @@ export class DmService {
         if (this.inFlight) return this.inFlight
         this.inFlight = (async () => {
             try {
+                /* §1 (the mobile's alignment note): the picker/candidate caches
+                 * clear at the TOP of every pass — a rotation done in another
+                 * client (or on another device) must be visible on the NEXT
+                 * poll, not the next login. */
+                this.encryptionKeyCache.clear()
+                this.peerPubCandidatesCache.clear()
                 await this.ensureLoaded()
                 if (!this.state || !this.ctx || !this.me) return
                 await this.scanInvites()
@@ -781,18 +893,43 @@ export class DmService {
                 if (!this.diag.unmatchedInvitePeers.includes(sender)) this.diag.unmatchedInvitePeers.push(sender)
             }
             if (matched) {
-                /* The invite pins MY side (the key it was addressed to); the
-                 * peer side trials on first use. */
-                this.recordThreadPair(sender, matched.keyId, '')
-                if (!v5.isBlockedInState(this.state, bs58.decode(sender)) && !this.findDirect(sender)) {
+                /* F68e + §5.2: the invite pins MY side (the key it was
+                 * addressed to), ROW-SCOPED — a superseded peer carries ONE
+                 * row PER thread: find the row already keyed to this key;
+                 * the invite belongs to it. */
+                const rows = this.rowsForPeer(sender)
+                let rowIdx = -1
+                for (let i = 0; i < rows.length; i++) {
+                    let pin = this.cache.threadPairs?.[this.pinKeyFor(sender, i)]
+                    if (!pin) {
+                        /* Attribute this row now — the pin tells us which key
+                         * the existing thread rides (fresh device / a row
+                         * added by another client). */
+                        await this.resolveRowThread(sender, i)
+                        pin = this.cache.threadPairs?.[this.pinKeyFor(sender, i)]
+                    }
+                    if (pin && pin.k === matched.keyId) { rowIdx = i; break }
+                }
+                /* The sender's pub pinned at DISCOVERY (the mobile's rule:
+                 * the invite was written with their CURRENT pub). */
+                const senderPubs = await this.peerEncPubs(sender)
+                const discoverPub = senderPubs.find((p) => p.active) ?? senderPubs[0]
+                const discoverHex = discoverPub ? discoverPub.hex : ''
+                if (rowIdx >= 0) {
+                    /* recordThreadPair never clobbers a resolved peer side. */
+                    this.recordThreadPair(sender, matched.keyId, discoverHex, rowIdx)
+                } else if (!v5.isBlockedInState(this.state, bs58.decode(sender))) {
+                    /* §5.2: a thread keyed to a key with NO row — the fresh
+                     * supersede invite (the mobile's new chat) or a lost
+                     * state row: accept + create the row. */
+                    this.recordThreadPair(sender, matched.keyId, discoverHex, rows.length)
                     this.state.directs.push({
                         peer: bs58.decode(sender),
                         since: v5.weekOf(createdMs),
                         readAt: 0, hiddenAt: 0,
                     })
                     changed = true
-                    // The thread id (gid) resolves lazily from the sender's
-                    // ENCRYPTION key in getConversations/pollStreams.
+                    // The thread id (gid) resolves from the recorded pair.
                 }
             }
         }
@@ -924,8 +1061,11 @@ export class DmService {
 
         for (const conv of this.state.directs) {
             const peerB58 = bs58.encode(conv.peer)
-            /* F68e: each direct through ITS OWN key (resolveDirectThread). */
-            const resolved = await this.resolveDirectThread(peerB58)
+            /* F68e §5.3: each direct ROW through ITS OWN key — a superseded
+             * peer carries ONE row PER thread and BOTH threads poll. */
+            const rows = this.rowsForPeer(peerB58)
+            const rowIdx = rows.indexOf(conv)
+            const resolved = await this.resolveRowThread(peerB58, rowIdx < 0 ? 0 : rowIdx)
             if (!resolved) continue
             wantFor(resolved.keys.key, null, bs58.encode(resolved.keys.gid), [this.me, conv.peer], conv.readAt)
         }
@@ -1077,10 +1217,17 @@ export class DmService {
         await this.ensureLoaded()
         if (!this.state) return []
         const out: DmConversation[] = []
+        const seenGids = new Set<string>()
         for (const conv of this.state.directs) {
             const peerB58 = bs58.encode(conv.peer)
-            const id = await this.directConvId(peerB58)
-            if (!id) continue
+            /* F68e §5.3: one entry PER ROW — a superseded peer lists BOTH
+             * threads (banner-distinguished in the UI). */
+            const rows = this.rowsForPeer(peerB58)
+            const rowIdx = rows.indexOf(conv)
+            const resolved = rowIdx >= 0 ? await this.resolveRowThread(peerB58, rowIdx) : null
+            const id = resolved ? bs58.encode(resolved.keys.gid) : null
+            if (!id || seenGids.has(id)) continue
+            seenGids.add(id)
             const thread = this.cache.threads[id] ?? []
             const last = thread.length > 0 ? thread[thread.length - 1] : null
             out.push({
@@ -1113,66 +1260,70 @@ export class DmService {
         return out.sort((a, b) => b.updatedAt - a.updatedAt)
     }
 
-    /** A direct conversation id (the gid) — F68e: through the thread's OWN
-     * key (resolveDirectThread). */
-    private async directConvId(peerB58: string): Promise<string | null> {
-        try {
-            const keys = await this.directKeys(peerB58)
-            return bs58.encode(keys.gid)
-        } catch {
-            return null
-        }
-    }
-
     /**
-     * Resolve (or start) a direct conversation. When it does not exist yet
-     * this writes the one dmInvite (§5.1) and adds it to the self-state.
+     * Resolve (or start) a direct conversation. §5 (the stale-pair
+     * SUPERSEDE, the owner's directive): the LIVE thread = the first row
+     * whose pair is NOT stale (the PEER side of the pair not disabled) — a
+     * new chat NEVER continues a stale pair (the peer cannot read it; the
+     * old thread stays listed, banner-marked, for the side holding the
+     * material). A disabled key on MY side does NOT supersede (I still
+     * hold its material). When no live pair exists this writes a FRESH
+     * dmInvite (§5.1 — addressed to the peer's CURRENT active pub) and
+     * adds the new row (idempotent per the fresh pair, §5.4).
      */
     async getOrCreateConversation(participantId: string): Promise<{ conversationId: string; isNew: boolean }> {
         await this.ensureLoaded()
         if (!this.ctx || !this.state || !this.contractId || !this.me) throw new Error('DM context not set')
-        const peerPub = await this.peerEncryptionKey(participantId)
-        if (!peerPub) throw new Error('That identity has no ENCRYPTION key registered')
-        /* F68e: an EXISTING thread uses ITS key; a NEW thread uses the first
-         * ACTIVE held key (the new-thread policy) and records the mapping. */
-        const existing = this.findDirect(participantId)
-        let keys: v5.DirectKeys
-        if (existing) {
-            const resolved = await this.resolveDirectThread(participantId)
-            if (!resolved) throw new Error('Could not resolve this conversation\'s key')
-            keys = resolved.keys
-        } else {
-            const mat = this.activeEncMat()
-            if (!mat) throw new Error('No active ENCRYPTION key in this session — reads work, but new chats need the active key (add it under Settings → Keys).')
-            keys = v5.deriveDirectKeys(mat.priv, peerPub, this.me, bs58.decode(participantId))
-            this.recordThreadPair(participantId, mat.keyId, Buffer.from(peerPub).toString('hex'))
-        }
-        const conversationId = bs58.encode(keys.gid)
-
-        if (!existing) {
-            // First contact: one invite (§5.1), then the conversation entry.
-            const invite = v5.createInvite({
-                recipientPublicKey: peerPub,
-                recipientId: bs58.decode(participantId),
-                senderId: this.me,
-                bucketLevel: 0,
-            })
-            const result = await v15CreateDocument(
-                this.network, this.contractId, 'dmInvite', this.ctx.identityId,
-                { bucket: invite.bucket, epk: invite.epk, check: invite.check })
-            if (!result.success) {
-                console.warn('[DmV5] invite create failed (may already exist):', result.error)
+        const rows = this.rowsForPeer(participantId)
+        for (let i = 0; i < rows.length; i++) {
+            const r = await this.resolveRowThread(participantId, i)
+            if (!r) continue
+            if (!(await this.peerPubDisabled(participantId, r.pair.p))) {
+                return { conversationId: bs58.encode(r.keys.gid), isNew: false }
             }
-            this.state.directs.push({
-                peer: bs58.decode(participantId),
-                since: v5.weekOf(Date.now()),
-                readAt: 0, hiddenAt: 0,
-            })
-            this.cache.threads[conversationId] = []
-            await this.persistSelfState()
-            return { conversationId, isNew: true }
         }
-        return { conversationId, isNew: false }
+        /* No live pair: supersede or brand-new — the FRESH pair = the first
+         * ACTIVE held key x the peer's first ACTIVE pub (the new-thread
+         * policy, F68c/F68e). */
+        const mat = this.activeEncMat()
+        if (!mat) throw new Error('No active ENCRYPTION key in this session — reads work, but new chats need the active key (add it under Settings → Keys).')
+        const peerPub = await this.peerEncryptionKey(participantId)
+        if (!peerPub) throw new Error('That identity has no ACTIVE ENCRYPTION key registered (its key may be disabled — it must register a new one).')
+        const peerPubHex = Buffer.from(peerPub).toString('hex')
+        /* §5.4 idempotence: a row already carrying the fresh pair (an empty
+         * fresh thread from a previous start) is returned as-is — never a
+         * third row. */
+        for (let i = 0; i < rows.length; i++) {
+            const pin = this.cache.threadPairs?.[this.pinKeyFor(participantId, i)]
+            if (pin && pin.k === mat.keyId && pin.p === peerPubHex) {
+                const keys = v5.deriveDirectKeys(mat.priv, peerPub, this.me, bs58.decode(participantId))
+                return { conversationId: bs58.encode(keys.gid), isNew: false }
+            }
+        }
+        const keys = v5.deriveDirectKeys(mat.priv, peerPub, this.me, bs58.decode(participantId))
+        const conversationId = bs58.encode(keys.gid)
+        this.recordThreadPair(participantId, mat.keyId, peerPubHex, rows.length)
+        // First contact: one invite (§5.1), then the conversation entry.
+        const invite = v5.createInvite({
+            recipientPublicKey: peerPub,
+            recipientId: bs58.decode(participantId),
+            senderId: this.me,
+            bucketLevel: 0,
+        })
+        const result = await v15CreateDocument(
+            this.network, this.contractId, 'dmInvite', this.ctx.identityId,
+            { bucket: invite.bucket, epk: invite.epk, check: invite.check })
+        if (!result.success) {
+            console.warn('[DmV5] invite create failed (may already exist):', result.error)
+        }
+        this.state.directs.push({
+            peer: bs58.decode(participantId),
+            since: v5.weekOf(Date.now()),
+            readAt: 0, hiddenAt: 0,
+        })
+        this.cache.threads[conversationId] = []
+        await this.persistSelfState()
+        return { conversationId, isNew: true }
     }
 
     /** The decrypted thread of a conversation (caller polls first for fresh data). */
@@ -1181,14 +1332,18 @@ export class DmService {
         return [...(this.cache.threads[conversationId] ?? [])].sort((a, b) => a.createdAt - b.createdAt)
     }
 
-    /** Mark read: bump readAt in the self-state and save. */
+    /** Mark read: bump readAt in the self-state and save. §5.3: the gid
+     * match is ROW-scoped (two threads share one peer post-supersede). */
     async markAsRead(conversationId: string): Promise<void> {
         await this.ensureLoaded()
         if (!this.state) return
         const now = Date.now()
         for (const conv of this.state.directs) {
             const peerB58 = bs58.encode(conv.peer)
-            const id = await this.directConvId(peerB58)
+            const rows = this.rowsForPeer(peerB58)
+            const rowIdx = rows.indexOf(conv)
+            const resolved = rowIdx >= 0 ? await this.resolveRowThread(peerB58, rowIdx) : null
+            const id = resolved ? bs58.encode(resolved.keys.gid) : null
             if (id === conversationId) {
                 conv.readAt = Math.max(conv.readAt, now)
                 await this.persistSelfState()
@@ -1204,19 +1359,58 @@ export class DmService {
         }
     }
 
+    /** The row + pair a direct conversation id belongs to (§5.3: two
+     * threads share one peer post-supersede — the gid disambiguates). */
+    private async conversationRow(gidB58: string): Promise<{ peerB58: string; resolved: { mat: EncKeyMat; keys: v5.DirectKeys; pair: { k: number; p: string } } } | null> {
+        if (!this.state) return null
+        const grouped = new Map<string, v5.DirectConversation[]>()
+        for (const conv of this.state.directs) {
+            const p = bs58.encode(conv.peer)
+            const list = grouped.get(p) ?? []
+            list.push(conv)
+            grouped.set(p, list)
+        }
+        for (const [peerB58, rows] of grouped) {
+            for (let i = 0; i < rows.length; i++) {
+                const resolved = await this.resolveRowThread(peerB58, i)
+                if (resolved && bs58.encode(resolved.keys.gid) === gidB58) {
+                    return { peerB58, resolved }
+                }
+            }
+        }
+        return null
+    }
+
     /**
-     * Send a text on a direct conversation. Writes an invite first when the
-     * conversation is brand new. Long text splits across messages (§5.7).
+     * Send a text on a direct conversation (the NEW-CHAT path: resolves or
+     * starts the thread, supersede-aware). §5.1: the crypto runs on the
+     * pair GET-OR-CREATE returned — resolved BY CONVERSATION ID, never an
+     * independent re-resolve (post-supersede that re-picks the stale
+     * pair and lands a message the peer cannot read). Long text splits
+     * across messages (§5.7).
      */
     async sendMessage(recipientId: string, content: string): Promise<DmMessage | null> {
         await this.ensureLoaded()
         if (!this.ctx || !this.state || !this.contractId || !this.me) throw new Error('DM context not set')
         const { conversationId } = await this.getOrCreateConversation(recipientId)
-        /* F68e: the reply rides the thread's OWN key so the peer's side of
-         * the static-static pair stays consistent. */
-        const resolved = await this.resolveDirectThread(recipientId)
-        if (!resolved) throw new Error('Could not resolve this conversation\'s key')
-        return this.sendOnStream(resolved.keys.key, null, conversationId, content, this.me, recipientId)
+        const row = await this.conversationRow(conversationId)
+        if (!row) throw new Error('Could not resolve this conversation\'s key')
+        return this.sendOnStream(row.resolved.keys.key, null, conversationId, content, this.me, recipientId)
+    }
+
+    /**
+     * Send a text INTO the OPEN thread (the ACTIVE-CONVERSATION path): the
+     * message rides the thread's OWN pair — a reply in a superseded
+     * (banner-marked) thread stays on the OLD pair so the side still
+     * holding that material reads it (the mobile's acceptance item 4).
+     */
+    async sendMessageInConversation(conversationId: string, content: string): Promise<DmMessage | null> {
+        await this.ensureLoaded()
+        if (!this.ctx || !this.state || !this.contractId || !this.me) throw new Error('DM context not set')
+        if (this.findGroup(conversationId)) return this.sendGroupMessage(conversationId, content)
+        const row = await this.conversationRow(conversationId)
+        if (!row) throw new Error('Could not resolve this conversation\'s key')
+        return this.sendOnStream(row.resolved.keys.key, null, conversationId, content, this.me, row.peerB58)
     }
 
     /** Send a text on a group conversation (any member). */
@@ -1575,6 +1769,35 @@ export class DmService {
     get diagnostics(): { lockedStateDocCount: number; unmatchedInvitePeers: string[] } {
         return { lockedStateDocCount: this.diag.lockedStateDocCount, unmatchedInvitePeers: [...this.diag.unmatchedInvitePeers] }
     }
+
+    /**
+     * §4 (the owner's directive): a thread's disabled-key status for the
+     * PERMANENT banner. Scoped by conversation id when given (§4: two
+     * threads share one peer post-supersede); falls back to the ladder.
+     * Best-effort — any failure degrades to null (never breaks rendering
+     * or sending). The UI builds the owner-approved verbiage:
+     *   peer disabled → `@<DisplayName> has a DISABLED Key`
+     *   my key disabled → `Disabled key — yours`
+     *   both → `Disabled keys — both`
+     */
+    async threadKeyStatus(peerB58: string, conversationId?: string): Promise<{ myDisabled: boolean; peerDisabled: boolean } | null> {
+        try {
+            const rows = this.rowsForPeer(peerB58)
+            let resolved: { mat: EncKeyMat; keys: v5.DirectKeys; pair: { k: number; p: string } } | null = null
+            for (let i = 0; i < rows.length; i++) {
+                const r = await this.resolveRowThread(peerB58, i)
+                if (!r) continue
+                if (!conversationId || bs58.encode(r.keys.gid) === conversationId) { resolved = r; break }
+            }
+            if (!resolved) resolved = await this.resolveRowThread(peerB58, 0)
+            if (!resolved) return null
+            const myDisabled = !resolved.mat.active
+            const peerDisabled = resolved.pair.p ? await this.peerPubDisabled(peerB58, resolved.pair.p) : false
+            return { myDisabled, peerDisabled }
+        } catch {
+            return null
+        }
+    }
 }
 
 /* ---------------- helpers ---------------- */
@@ -1589,21 +1812,36 @@ function bytesEqualField(value: any, expected: Uint8Array): boolean {
     }
 }
 
-/** Merge two self-states (§5.5): union of conversations, newest positions win. */
-function mergeStates(chain: v5.SelfState, local: v5.SelfState | null): v5.SelfState {
+/** Merge two self-states (§5.5): union of conversations, newest positions
+ * win. §5.3: directs rows are matched PER-PEER BY OCCURRENCE (creation
+ * order) — a superseded peer carries TWO rows and both must survive the
+ * merge (a peer-scoped key would silently collapse the fresh thread away). */
+export function mergeStates(chain: v5.SelfState, local: v5.SelfState | null): v5.SelfState {
     if (!local) return chain
     const merged = { ...chain }
-    const directKey = (c: v5.DirectConversation) => bs58.encode(c.peer)
-    const byKey = new Map(local.directs.map((c) => [directKey(c), c]))
+    const localDirects = new Map<string, v5.DirectConversation>()
+    const seenLocal = new Map<string, number>()
+    for (const c of local.directs) {
+        const peer = bs58.encode(c.peer)
+        const n = seenLocal.get(peer) ?? 0
+        seenLocal.set(peer, n + 1)
+        localDirects.set(`${peer}#${n}`, c)
+    }
+    const seenChain = new Map<string, number>()
+    const mergedDirects: v5.DirectConversation[] = []
     for (const c of chain.directs) {
-        const mine = byKey.get(directKey(c))
+        const peer = bs58.encode(c.peer)
+        const n = seenChain.get(peer) ?? 0
+        seenChain.set(peer, n + 1)
+        const mine = localDirects.get(`${peer}#${n}`)
         if (mine) {
             c.readAt = Math.max(c.readAt, mine.readAt)
             c.hiddenAt = Math.max(c.hiddenAt, mine.hiddenAt)
-            byKey.delete(directKey(c))
+            localDirects.delete(`${peer}#${n}`)
         }
+        mergedDirects.push(c)
     }
-    merged.directs = [...chain.directs, ...byKey.values()]
+    merged.directs = [...mergedDirects, ...localDirects.values()]
     const groupKey = (g: v5.GroupConversation) => `${bs58.encode(g.owner)}:${bs58.encode(g.gid)}`
     const localGroups = new Map(local.groups.map((g) => [groupKey(g), g]))
     for (const g of chain.groups) {
@@ -1772,7 +2010,18 @@ export async function resolveDmContext(
 }
 
 function isDisabled(k: any): boolean {
-    return Boolean(k.disabledAt) || (typeof k.disabledAt === 'number' && k.disabledAt > 0)
+    /* §1 (the mobile's alignment note): the disabledAt shape varies by
+     * transport (bridge getters vs raw JSON vs proxy camelCase) —
+     * triple-normalize: disabledAt | disabled_at | getDisabledAt(). */
+    const raw = k.disabledAt ?? k.disabled_at ?? (typeof k.getDisabledAt === 'function' ? k.getDisabledAt() : undefined)
+    if (raw === undefined || raw === null) return false
+    if (typeof raw === 'bigint') return raw > 0n
+    if (typeof raw === 'number') return raw > 0
+    if (typeof raw === 'string') {
+        const n = Number(raw)
+        return raw !== '' && Number.isFinite(n) ? n > 0 : Boolean(raw)
+    }
+    return Boolean(raw)
 }
 
 /** The RAW 33-byte compressed public key (hex) of the identity's
