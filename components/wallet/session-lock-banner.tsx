@@ -23,8 +23,8 @@
 // It NEVER renders while logged out.
 
 import { useCallback, useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { LockClosedIcon, LockOpenIcon, ShieldCheckIcon, ArrowPathIcon, KeyIcon } from '@heroicons/react/24/outline'
-import { useNetwork } from '@/contexts/network-context'
 import toast from 'react-hot-toast'
 import { useAuth } from '@/contexts/auth-context'
 import {
@@ -34,7 +34,6 @@ import {
     unlockSessionWithPassword,
     enrollSessionKeysAfterLogin,
     setSessionUnlockPassword,
-    upgradeSessionWithMnemonic,
     type SessionLockInfo,
 } from '@/lib/session-unlock'
 import { IDLE_RELOCK_MS } from '@/lib/session-lock-timer'
@@ -42,15 +41,13 @@ import { showErrorToast } from '@/lib/toast-error'
 
 export function SessionLockBanner() {
     const { user } = useAuth()
-    const { network } = useNetwork()
+    const router = useRouter()
     const [info, setInfo] = useState<SessionLockInfo | null>(null)
     const [busy, setBusy] = useState(false)
     const [password, setPassword] = useState('')
     const [settingPassword, setSettingPassword] = useState(false)
     const [newPassword, setNewPassword] = useState('')
     const [confirmPassword, setConfirmPassword] = useState('')
-    /* F57j.3 — the WIF-only seed upgrade: the pasted recovery phrase. */
-    const [phraseInput, setPhraseInput] = useState('')
     /* The PRF enroll offer renders ONLY where a platform authenticator
      * exists (the F27c gate — on Linux/Brave isUVPAA = false, so the
      * offer is hidden instead of failing on every click). */
@@ -160,26 +157,6 @@ export function SessionLockBanner() {
             }
         } catch (e: any) {
             showErrorToast(e?.message || 'Enrollment failed — set an unlock password instead.')
-        } finally {
-            setBusy(false)
-        }
-    }
-
-    /* F57j.3 — the in-place seed upgrade for a WIF-only session: the
-     * memory holds the WIF, NO mnemonic, so neither unlock tier can ever
-     * produce the seed-derived features. The user pastes the phrase; it
-     * is validated against this identity and stored in the session
-     * memory (never logged). */
-    const handleAddPhrase = async () => {
-        if (!user?.identityId || busy || !phraseInput.trim()) return
-        setBusy(true)
-        try {
-            await upgradeSessionWithMnemonic(phraseInput, network === 'mainnet' ? 'mainnet' : 'testnet', user.identityId)
-            toast.success('Recovery phrase added — the seed features are back.')
-            setPhraseInput('')
-            await check()
-        } catch (e: any) {
-            showErrorToast(e?.message || 'Could not verify that phrase.')
         } finally {
             setBusy(false)
         }
@@ -307,37 +284,23 @@ export function SessionLockBanner() {
                 {busy ? <><ArrowPathIcon className="h-4 w-4 animate-spin" /> Locking…</> : <><LockClosedIcon className="h-4 w-4" /> Lock now</>}
             </button>
         </div>
+        {/* F68g (the owner's directive): a WIF-only session gets a SLIM
+         * one-line pointer to the Identity Manager — the big explanation
+         * card + the in-banner paste OVERWHELMED the pages (and for an
+         * identity with no seed phrase at all it is pure noise). The paste
+         * flow lives on /identity (the Identity & Keys page). */}
         {needsSeed && (
-            <div className="mb-4 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4">
-                <div className="flex items-center gap-3">
-                    <KeyIcon className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
-                            Private-key session — add your recovery phrase for the seed features
-                        </p>
-                        <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
-                            The Transparent and Shielded receive addresses (and the shielded balance and sends) derive from your recovery phrase. Your keys live ONLY in this tab&apos;s memory — a reload discards them, and the current unlock chain holds just the private key. Paste the phrase ONCE below (validated against this identity, never leaves the device), then save it to the unlock vault in the card below — after that, one password brings everything back on every reload and we never ask again.
-                        </p>
-                    </div>
-                </div>
-                <div className="mt-3 space-y-2">
-                    <textarea
-                        value={phraseInput}
-                        onChange={(e) => setPhraseInput(e.target.value)}
-                        rows={2}
-                        placeholder="your 12 or 24 recovery words"
-                        autoComplete="off"
-                        spellCheck={false}
-                        className="w-full px-3 py-2 bg-white dark:bg-gray-950 border border-amber-300 dark:border-amber-800 rounded-lg text-sm"
-                    />
-                    <button
-                        onClick={handleAddPhrase}
-                        disabled={busy || !phraseInput.trim()}
-                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-sm font-semibold shadow-sm"
-                    >
-                        {busy ? <><ArrowPathIcon className="h-4 w-4 animate-spin" /> Verifying…</> : <><KeyIcon className="h-4 w-4" /> Add recovery phrase</>}
-                    </button>
-                </div>
+            <div className="mb-4 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-1.5 flex items-center gap-2">
+                <KeyIcon className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span className="text-xs text-amber-800 dark:text-amber-300 truncate">
+                    Private-key session — the recovery-phrase features are off
+                </span>
+                <button
+                    onClick={() => router.push('/identity')}
+                    className="ml-auto shrink-0 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:underline whitespace-nowrap"
+                >
+                    Identity &amp; Keys →
+                </button>
             </div>
         )}
         {(prfOffer || pwOffer) && (

@@ -42,6 +42,7 @@ import { withAuth, useAuth } from '@/contexts/auth-context'
 import { useNetwork } from '@/contexts/network-context'
 import { showErrorToast } from '@/lib/toast-error'
 import toast from 'react-hot-toast'
+import { getSessionLockInfo, upgradeSessionWithMnemonic } from '@/lib/session-unlock'
 import Link from 'next/link'
 import {
     fetchIdentityKeyDetails,
@@ -164,6 +165,38 @@ function IdentityKeysPage() {
         }
     }, [])
 
+    /* F68g: the compact recovery-phrase upgrade lives HERE (the banner's
+     * slim line links to this page) — a WIF-only session holds no
+     * mnemonic, so the seed-derived features are off until the phrase is
+     * added. Rendered ONLY in that state; never a wall of text. */
+    const [phraseInput, setPhraseInput] = useState('')
+    const [phraseBusy, setPhraseBusy] = useState(false)
+    const [needsSeed, setNeedsSeed] = useState(false)
+    useEffect(() => {
+        let cancelled = false
+        void (async () => {
+            try {
+                const info = await getSessionLockInfo(user?.identityId)
+                if (!cancelled) setNeedsSeed(Boolean(info.material) && !info.hasMnemonic)
+            } catch { /* locked out of the info — no section */ }
+        })()
+        return () => { cancelled = true }
+    }, [unlockedTick, user?.identityId])
+
+    const handleAddPhrase = async () => {
+        if (!user?.identityId || phraseBusy || !phraseInput.trim()) return
+        setPhraseBusy(true)
+        try {
+            await upgradeSessionWithMnemonic(phraseInput, sdkNetwork, user.identityId)
+            toast.success('Recovery phrase added — the seed features are back.')
+            setPhraseInput('')
+        } catch (e: any) {
+            showErrorToast(e?.message || 'Could not verify that phrase.')
+        } finally {
+            setPhraseBusy(false)
+        }
+    }
+
     /* ---------------- The on-chain ADD ---------------- */
     const handleAddKey = async () => {
         if (!user?.identityId) return
@@ -281,6 +314,40 @@ function IdentityKeysPage() {
                     {/* The F57b unlock/reconnect banner (the /wallet pattern) —
                      * explains WHY keys are NOT-ACTIVE after a reload. */}
                     <SessionLockBanner />
+
+                    {/* F68g: the compact phrase-restore section (the banner's
+                     * slim line lands here). A session that already has the
+                     * phrase never sees it. */}
+                    {needsSeed && (
+                        <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4">
+                            <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
+                                Add your recovery phrase
+                            </p>
+                            <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+                                The Transparent/Shielded addresses and the shielded balance derive from the phrase —
+                                a private-key session cannot compute them. Validated against this identity; never
+                                leaves this device.
+                            </p>
+                            <div className="mt-3 space-y-2">
+                                <textarea
+                                    value={phraseInput}
+                                    onChange={(e) => setPhraseInput(e.target.value)}
+                                    rows={2}
+                                    placeholder="your 12 or 24 recovery words"
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                    className="w-full px-3 py-2 bg-white dark:bg-gray-950 border border-amber-300 dark:border-amber-800 rounded-lg text-sm"
+                                />
+                                <button
+                                    onClick={handleAddPhrase}
+                                    disabled={phraseBusy || !phraseInput.trim()}
+                                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-sm font-semibold shadow-sm"
+                                >
+                                    {phraseBusy ? 'Verifying…' : 'Add recovery phrase'}
+                                </button>
+                            </div>
+                        </div>
+                    )}
 
                     {loaded.size === 0 && (
                         <p className="text-xs text-gray-500">
