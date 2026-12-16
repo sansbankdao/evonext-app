@@ -381,7 +381,11 @@ function IdentityKeysPage() {
                                                         Activate…
                                                     </Button>
                                                 )}
-                                                {!isDisabled && !disableVerdict.ok && (
+                                                {/* F68d FIX: the condition was INVERTED — the button rendered
+                                                    only for keys that CAN'T be disabled (canDisableKey ok:false)
+                                                    and never for disableable ones (the owner's lost ENCRYPTION
+                                                    key row showed no button at all). */}
+                                                {!isDisabled && disableVerdict.ok && (
                                                     <Button
                                                         variant="outline"
                                                         size="sm"

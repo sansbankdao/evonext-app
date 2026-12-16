@@ -5698,6 +5698,25 @@ arg, options) is THREE params — appending `undefined,` before the
 options when an arg already exists makes a 4-arg call where the
 timeout silently dies at the 30s default.
 
+**(e-bis) F68d — THE OWNER LIVE-HIT the INVERTED Disable button (2026-12-15,
+commit follows): "the UI still won't let me disable the 1st one." ROOT CAUSE: the
+/identity row rendered the Disable button under `!disableVerdict.ok` — the
+condition was INVERTED, so the button appeared ONLY on protocol-PROTECTED rows
+(master/critical-auth/transfer — where the lib correctly refuses) and NEVER on
+disableable ones (the owner's lost ENCRYPTION key row showed no button at all);
+the refusal-hint span shared the same wrong slot. The F64 browser e2e
+activated/deactivated/added but never CLICKED Disable, so the inversion survived
+F64's live gate. FIX: the button now renders under `disableVerdict.ok`, the hint
+stays under `!ok`. LIVE-PROVEN (EcbX, the fixed local build): the pattern probe
+(buttons on keys 2/4/6/8, hint-only on 0/1/3/5) + ONE REAL on-chain disable of
+throwaway enc key #8 through the production UI (disabledAt 1797384988898
+chain-verified) + zero page errors. OPERATOR LESSON (the THIRD rsync-flattening
+hit, this time self-inflicted mid-fix): `rsync -a app/identity/page.tsx host:web/app/`
+wrote the fix onto web/app/page.tsx (the ROOT route) leaving the real target
+stale — EVERY file rsync MUST spell the FULL destination path AND be md5-verified
+on BOTH sides before any build; the e2e [2] wait must key on 'Key #' (a row),
+not 'REGISTERED' (the static legend renders before details load).
+
 **(f) RESIDUALS (recorded, deliberate)**: mainnet stays rc.8 (v14, live-proven —
 the F55 identity, the F62 wallet pass); when mainnet moves to v15 the same
 wall appears and the fork flips (the bridge's EvoSDK.mainnetTrusted exists).
