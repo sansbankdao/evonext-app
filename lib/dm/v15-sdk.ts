@@ -127,7 +127,7 @@ async function resolveSigningMaterial(
         wif = await getSessionAuthWif(network, identityId)
     } catch { /* keystore lookup failed — fall through */ }
     if (!wif) wif = getPrivateKey(identityId)
-    if (!wif) throw new Error('No private key found. Please log in again.')
+    if (!wif) throw new Error('No SIGNING key in this session. Messages are signed on-chain by your document-signing key (AUTH CRITICAL/HIGH). Add that key\u2019s WIF under Settings \u2192 Keys \u2014 reading works without it, sending does not.')
 
     const identity: any = await sdk.getIdentity(identityId)
     if (!identity) throw new Error(`Identity not found: ${identityId}`)
@@ -150,19 +150,19 @@ async function resolveSigningMaterial(
             ? (String(k.securityLevel).toUpperCase() === 'CRITICAL' || k.securityLevel === 1
                 || String(k.securityLevel).toUpperCase() === 'HIGH' || k.securityLevel === 2)
             : false
-    let matched = keys.find((k: any) => !k.disabledAt && isAuthCritOrHigh(k) && (
+    const matched = keys.find((k: any) => !k.disabledAt && isAuthCritOrHigh(k) && (
         (isHash160(k) && (String(k.data).toLowerCase() === hashHex || k.data === hashB64))
         || (isSecp(k) && compressedHex !== undefined
             && (String(k.data).toLowerCase() === compressedHex || k.data === Buffer.from(compressedHex, 'hex').toString('base64')))
     ))
+    /* F68h — the tolerance fallback (any AUTH key, then keys[0]) is REMOVED:
+     * a WIF-only session holding ONLY the ENCRYPTION key would otherwise
+     * declare an identityKey it CANNOT sign — an opaque consensus failure
+     * instead of the honest message. The held WIF must materially BE an
+     * enabled AUTH CRITICAL|HIGH key, or the send refuses up front with
+     * the exact recovery (the same class-aware dialog on the page). */
     if (!matched) {
-        /* The tolerance fallback (the F26g pattern): any enabled AUTH
-         * CRITICAL|HIGH key, preferring the material forms above. */
-        matched = keys.find((k: any) => !k.disabledAt && isAuthCritOrHigh(k))
-            ?? keys.find((k: any) => !k.disabledAt
-                && (String(k.purpose).toUpperCase() === 'AUTHENTICATION' || k.purpose === 0))
-            ?? keys[0]
-        if (!matched) throw new Error(`No usable public key on identity: ${identityId}`)
+        throw new Error('No SIGNING key in this session. Messages are signed on-chain by your document-signing key (AUTH CRITICAL/HIGH) — this session holds a key that is NOT one. Add the signing key\u2019s WIF under Settings \u2192 Keys — reading works without it, sending does not.')
     }
 
     const m = await loadV15Module()

@@ -55,7 +55,7 @@ class StateTransitionService {
          * banner) is the persistence tier. */
 
         if (!privateKey) {
-            throw new Error('No private key found. Please log in again.');
+            throw new Error('No SIGNING key in this session. This action is signed by your document-signing key (AUTH CRITICAL/HIGH). Add that key\u2019s WIF under Settings \u2192 Keys.')
         }
 
         return privateKey;

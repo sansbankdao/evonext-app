@@ -134,6 +134,9 @@ function MessagesPage() {
     const [draft, setDraft] = useState('')
     /* The THEIRS dialog: the peer identity that cannot receive DMs. */
     const [peerWithoutKey, setPeerWithoutKey] = useState<string | null>(null)
+    /* The send hit a session with no document-signing key (WIF-only
+     * sessions that hold the ENCRYPTION but not the AUTH key). */
+    const [missingSigningKey, setMissingSigningKey] = useState(false)
     /* The New Chat / New Group dialogs. */
     const [newChatOpen, setNewChatOpen] = useState(false)
     const [newGroupOpen, setNewGroupOpen] = useState(false)
@@ -306,6 +309,12 @@ function MessagesPage() {
             /* The peer's key went missing (disabled/re-registered mid-flight). */
             if (/no ENCRYPTION key/i.test(message)) {
                 setPeerWithoutKey(activeConversation.participantId)
+            } else if (/No SIGNING key/i.test(message)) {
+                /* This session holds the ENCRYPTION key (the thread reads) but
+                 * not the AUTH CRITICAL/HIGH signing key — the reply write
+                 * can never succeed until that WIF is added. A persistent
+                 * dialog with the exact recovery (never a bare toast). */
+                setMissingSigningKey(true)
             } else {
                 showErrorToast(message)
             }
@@ -343,6 +352,9 @@ function MessagesPage() {
             if (/no ENCRYPTION key/i.test(message)) {
                 setNewChatOpen(false)
                 setPeerWithoutKey(newChatInput.trim())
+            } else if (/No SIGNING key/i.test(message)) {
+                setNewChatOpen(false)
+                setMissingSigningKey(true)
             } else {
                 showErrorToast(message)
             }
@@ -625,6 +637,38 @@ function MessagesPage() {
                     {/* THEIRS — the peer cannot receive DMs (no ENCRYPTION key
                      * registered). We can NEVER add a key to a foreign
                      * identity; View Identity is read-only. */}
+                    {missingSigningKey && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
+                            <div className="bg-white dark:bg-gray-900 rounded-2xl max-w-md w-full p-6 space-y-4">
+                                <div className="flex items-start justify-between">
+                                    <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold">
+                                        <ShieldExclamationIcon className="h-5 w-5" />
+                                        This session can read but not send
+                                    </div>
+                                    <button onClick={() => setMissingSigningKey(false)} aria-label="Close"><XMarkIcon className="h-5 w-5 text-gray-400" /></button>
+                                </div>
+                                <p className="text-sm text-gray-600 dark:text-gray-300">
+                                    Your message did NOT send. Replies are written on-chain and signed by your
+                                    document-signing key (AUTH CRITICAL/HIGH) — this session holds your
+                                    ENCRYPTION key (the thread reads fine) but not that one.
+                                </p>
+                                <p className="text-xs text-gray-500 dark:text-gray-400">
+                                    Add the signing key’s WIF under Settings → Keys (or paste it under
+                                    Identity &amp; Keys → Activate) — no reconnect needed.
+                                </p>
+                                <div className="flex gap-2 justify-end">
+                                    <button
+                                        onClick={() => { setMissingSigningKey(false); router.push('/settings#keys') }}
+                                        className="text-sm text-sky-600 dark:text-sky-400 hover:underline"
+                                    >
+                                        Settings → Keys
+                                    </button>
+                                    <Button size="sm" variant="outline" onClick={() => setMissingSigningKey(false)}>Close</Button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {peerWithoutKey && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
                             <div className="bg-white dark:bg-gray-900 rounded-2xl max-w-md w-full p-6 space-y-4">
