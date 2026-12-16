@@ -37,6 +37,7 @@ import {
     ShieldExclamationIcon,
     XMarkIcon,
     ArrowLeftIcon,
+    KeyIcon,
 } from '@heroicons/react/24/outline'
 import { Sidebar } from '@/components/layout/sidebar'
 import { RightSidebar } from '@/components/layout/right-sidebar'
@@ -122,6 +123,9 @@ function MessagesPage() {
 
     /* ---------------- the DM context state machine ---------------- */
     const [dmStatus, setDmStatus] = useState<'resolving' | 'ready' | 'no-identity' | 'no-registered-encryption-key' | 'no-session-encryption-key' | 'material-mismatch' | 'network-blocked'>('resolving')
+    /* F68e §2.2-5: the honest missing-key signals — history sealed under an
+     * unheld key / invites addressed to an unheld key (the rotation cases). */
+    const [diag, setDiag] = useState<{ lockedStateDocCount: number; unmatchedInvitePeers: string[] }>({ lockedStateDocCount: 0, unmatchedInvitePeers: [] })
     const [conversations, setConversations] = useState<DmConversation[]>([])
     const [activeId, setActiveId] = useState<string | null>(null)
     const [thread, setThread] = useState<DmMessage[]>([])
@@ -183,6 +187,8 @@ function MessagesPage() {
         setPolling(true)
         try {
             await dmService.poll()
+            const d = dmService.diagnostics
+            setDiag((prev) => (prev.lockedStateDocCount === d.lockedStateDocCount && prev.unmatchedInvitePeers.length === d.unmatchedInvitePeers.length ? prev : d))
             const convs = await dmService.getConversations()
             setConversations(convs)
             if (activeId) {
@@ -433,6 +439,33 @@ function MessagesPage() {
                         </div>
                     )}
 
+                    {dmStatus === 'ready' && diag.lockedStateDocCount > 0 && (
+                        <div className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-4 mb-4 flex flex-col gap-3">
+                            <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-100">
+                                <KeyIcon className="w-4 h-4" /> Some of your message history is sealed under an ENCRYPTION key this session doesn&rsquo;t hold
+                            </div>
+                            <p className="text-sm text-amber-800/80 dark:text-amber-200/80">
+                                {diag.lockedStateDocCount === 1 ? 'A conversation registry on-chain' : `${diag.lockedStateDocCount} conversation registries on-chain`} {' '}
+                                {diag.lockedStateDocCount === 1 ? 'is' : 'are'} encrypted to an ENCRYPTION key you haven&rsquo;t activated here — typically the key you disabled after a rotation. Adding its WIF restores the full history (a disabled key still decrypts what it created).
+                            </p>
+                            <Button size="sm" variant="outline" onClick={() => router.push('/identity')}>
+                                Manage keys
+                            </Button>
+                        </div>
+                    )}
+                    {dmStatus === 'ready' && diag.unmatchedInvitePeers.length > 0 && (
+                        <div className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-4 mb-4 flex flex-col gap-3">
+                            <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-100">
+                                <ChatBubbleLeftRightIcon className="w-4 h-4" /> {diag.unmatchedInvitePeers.length === 1 ? 'A message is waiting' : `${diag.unmatchedInvitePeers.length} messages are waiting`} on a key this session doesn&rsquo;t hold
+                            </div>
+                            <p className="text-sm text-amber-800/80 dark:text-amber-200/80">
+                                Someone started an encrypted chat addressed to your ENCRYPTION key that isn&rsquo;t activated in this session. Add that key&rsquo;s WIF under Settings → Keys to read it — every conversation stays keyed to the key that created it.
+                            </p>
+                            <Button size="sm" variant="outline" onClick={() => router.push('/settings?section=keys')}>
+                                Add a key
+                            </Button>
+                        </div>
+                    )}
                     {dmStatus === 'ready' && (
                         <div className="grid md:grid-cols-[minmax(280px,1fr)_2fr] gap-4">
                             {/* The conversation list */}

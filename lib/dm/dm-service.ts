@@ -153,6 +153,16 @@ export class DmService {
     }
     private loaded = false
     private inFlight: Promise<void> | null = null
+    /* F68e honest-state diagnostics (the §2.2-5 promise): signals for the
+     * UI DIALOGS — never silent emptiness for a key the session lacks. */
+    private diag = {
+        /** Chain self-state docs exist that NO held key opens (history sealed
+         * under a rotated-away key — the owner's exact case). */
+        lockedStateDocCount: 0,
+        /** Invites in my bucket that NO held key opens (a peer addressed me
+         * at a key I no longer hold). */
+        unmatchedInvitePeers: [] as string[],
+    }
     private encryptionKeyCache = new Map<string, Uint8Array>()
     /** F68e: peerId base58 -> ALL the peer's enc pubs (active + disabled). */
     private peerPubCandidatesCache = new Map<string, Array<{ pub: Uint8Array; hex: string; active: boolean }>>()
@@ -170,6 +180,7 @@ export class DmService {
         this.ctx = ctx
         this.loaded = false
         this.state = null
+        this.diag = { lockedStateDocCount: 0, unmatchedInvitePeers: [] }
         /* CRITICAL (live-proven 2026-12-15): the cache MUST reset with the
          * context — loadCache merges over `this.cache`, so a stale
          * previous-identity cache (threads/streamCur/state bytes) would
@@ -490,8 +501,10 @@ export class DmService {
                  * from the local state; the persist re-seals under ours. */
                 this.state = localState ?? v5.emptySelfState()
                 this.cache.state = this.state ? bytesToBase64(v5.encodeSelfState(this.state)) : null
+                this.diag.lockedStateDocCount = docs.length
                 return
             }
+            this.diag.lockedStateDocCount = Math.max(0, docs.length - 1)
             this.state = mergeStates(chainState, localState)
             /* Sanity + self-heal: a direct with peer == me is
              * protocol-impossible (deriveDirectKeys refuses it) and can only
@@ -761,6 +774,12 @@ export class DmService {
             if (createdMs > newest) newest = createdMs
             const matched = mats.find((m) =>
                 v5.isInviteForMe(m.priv, { bucket: Number(doc.bucket), epk, check }, bs58.decode(sender)))
+            if (!matched) {
+                /* §2.2-5: an invite addressed to a key this session does NOT
+                 * hold — the honest signal for the UI dialog (a silent drop
+                 * would read as 'no messages'). */
+                if (!this.diag.unmatchedInvitePeers.includes(sender)) this.diag.unmatchedInvitePeers.push(sender)
+            }
             if (matched) {
                 /* The invite pins MY side (the key it was addressed to); the
                  * peer side trials on first use. */
@@ -1549,6 +1568,12 @@ export class DmService {
     /** F68e test accessor: the per-thread (keyId, peer pub) records. */
     get threadKeyMap(): Record<string, { k: number; p: string }> {
         return this.cache.threadPairs ?? {}
+    }
+
+    /** F68e honest-state diagnostics for the UI dialogs: history sealed
+     * under an unheld key (rotation) + invites addressed to an unheld key. */
+    get diagnostics(): { lockedStateDocCount: number; unmatchedInvitePeers: string[] } {
+        return { lockedStateDocCount: this.diag.lockedStateDocCount, unmatchedInvitePeers: [...this.diag.unmatchedInvitePeers] }
     }
 }
 
