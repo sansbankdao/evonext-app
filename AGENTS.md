@@ -5717,6 +5717,95 @@ stale — EVERY file rsync MUST spell the FULL destination path AND be md5-verif
 on BOTH sides before any build; the e2e [2] wait must key on 'Key #' (a row),
 not 'REGISTERED' (the static legend renders before details load).
 
+**(g) F68e — THE MULTI-KEY DM ENGINE, SHIPPED + LIVE-PROVEN END-TO-END
+WITH A REAL ON-CHAIN ROTATION (2026-12-15, commits `d5d7d81` + `4d96a25`,
+both deployed + prod-verified)**. The owner's order: "(1) give me a
+HANDOFF for the mobile team FIRST, (2) then build it." BOTH done:
+- **THE HANDOFF (FIRST)**: `../evonext-mobile/docs/HANDOFF-dm-multi-key-
+  rotation.md` — their two picker bugs (DmV5Service.peerEncryptionKey:312 +
+  platform.ts deriveWifForPurpose:274, both missing the disabledAt filter;
+  our F68c `368e548` quoted for copy), the §2.2 selection contract, the
+  acceptance vector (the owner's live case), + THE ADDENDUM (§4, written
+  after the live e2e): (a) dmSelfState is `$ownerId`-UNIQUE on-chain —
+  ONE doc per identity, per-key docs are IMPOSSIBLE (the drive rejects the
+  second create with 'duplicate unique properties [$ownerId]'); (b) the
+  invite's `epk` is EPHEMERAL — it pins only the RECIPIENT'S side, so the
+  per-thread record must pin the PEER'S PUB too (a peer-side rotation
+  breaks old threads under the live first-active lookup — a latent bug in
+  BOTH prior builds); (c) the pair-discovery TRIAL algorithm (batched tag
+  probe over held-keys x peer-pubs, 20 tags/pair, one `tag in` query).
+  COMMITTED locally (`6ef11a4`) but NOT PUSHED — evorunner (the Gitea
+  host) is UNREACHABLE from the host AND the VM ('No route to host'
+  :2222); push when it returns: `cd ../evonext-mobile && git push`.
+- **THE ENGINE (lib/dm/dm-service.ts)**: `DmContext.encKeys` = every held
+  enc key (ACTIVE + DISABLED; `encWif` stays = the first ACTIVE, the
+  new-thread key — full backward compat, single-key contexts still work
+  1:1). `resolveDmContext` enumerates EVERY registered enc key and
+  collects the held material from the keystore PER keyId, the legacy WIF,
+  and every phrase slot [4,6..20] — a disabled key whose material is held
+  stays HELD (old threads keep decrypting). `resolveDirectThread` pins
+  per-thread (self keyId, peer pub) in `cache.threadPairs`: the record ->
+  the one-time batched TRIAL -> the heuristic (existing thread -> lowest
+  held keyId, the rotation case; new -> first active). EVERY per-thread op
+  (poll/send/read/reply/grant) resolves through it — replies in a #4-era
+  thread RIDE the #4 pair while #4 is disabled. Group keyring slots trial
+  (held x owner-pub) too; owned groups resolve by recorded keyId or the
+  offline earliestKey trial. Self-state: load tries every held root;
+  persist replaces through the SEALING key's slot only (one doc!).
+  `fetchRegisteredKeys` now carries `disabledAt` through (it was DROPPED —
+  resolveDmContext saw disabled keys as active: the live-found root cause
+  of the first e2e assert failing).
+- **THE HONEST DIALOGS (§2.2-5, commit `4d96a25`)**: `DmService.
+  diagnostics` = lockedStateDocCount (chain dmSelfState docs NO held key
+  opens — the owner's exact web case: their session holds only the new
+  key, the registry is sealed under the disabled one) +
+  unmatchedInvitePeers (invites addressed to an unheld key). /messages
+  renders BOTH as persistent amber DIALOGS (never toasts) with the exact
+  recovery (add the WIF under Settings -> Keys — a disabled key still
+  decrypts what it created).
+- **THE LIVE PROOF (scratch-f68e-rotation.mts, REAL chain, EcbX)**:
+  [1] resolveDmContext holds 3 enc keys (4+6 active, 8 disabled, all
+  phrase-derived) -> [2] pre-rotation send keyed #4, LEGAL cross-decrypts
+  -> [3] **enc #4 DISABLED ON-CHAIN** (the real identityUpdate,
+  master-signed, disabledAt 1797393707078, identity nonce 12) -> [4]
+  re-resolve: #4 STILL HELD (disabled), encWif flips to #6 -> [5] the
+  OLD thread DECRYPTS post-rotation, the pair record {k:4, p:<LEGAL's
+  #4 pub>} pinned -> [6] the REPLY rides the old pair and the single-key
+  peer cross-decrypts it. ALL PASS, EXIT=0.
+- **THE BROWSER E2E (scratch-f68e-browser.mjs, the production UI on the
+  fresh out/, the rotation LIVE on-chain)**: phrase login (EcbX, 12
+  words) -> SPA-nav /messages -> the thread list renders (the multi-key
+  context resolves silently, NO missing-key dialog) -> the FaqnHo thread
+  opens -> BOTH rotation stamps render (pre + post-rotation-reply) ->
+  ZERO page errors. NOTE the walk cadence: a FRESH device traverses a
+  deep thread at ONE message per 15s poll (the designed incremental
+  walk) — the ~21-message thread took ~5 min to fully render; the stamps
+  (the newest) come last.
+- **GATES**: 506/506 (50 files; +6 multi-key pins: multi-hold incl.
+  disabled, encWif flip, gid divergence, the no-hit heuristic x2, the
+  recorded-peer-pub pin) -> then tsc 0, lint 0, dm 13/13, build 37/37 on
+  the diagnostics commit. DEPLOYED: the Pages pipeline auto-built both
+  pushes; the LIVE messages chunk `page-39e0605b02dfbfa6.js` carries both
+  the engine + the dialog strings (verified by fetch+grep).
+- **GOTCHAS (cost real time — carry forward)**: (1) NOBLE 2.x REJECTS
+  Buffer in the vm realms — 'expected Uint8Array, got type=object' from
+  Point.fromBytes — wrap every hex->bytes for crypto in `new
+  Uint8Array(Buffer.from(hex,'hex'))`. (2) `getMessages(id)` takes the
+  CONVERSATION id (the gid base58), NOT the peer identity id — passing
+  the peer id returns [] silently. (3) The 'legal winner' IDENTITY IDS:
+  `8Yj6Vu…` = the shield-state WALLET; `FaqnHo1r…` = the F38 identity
+  whose phrase is scratch-identity-state-f38.json — mixing them (my
+  first e2e) yields material-mismatch (honestly, as designed). (4) THE
+  RSYNC FLATTENING BIT A FOURTH TIME: `rsync -a f1 f2 host:dir/` put
+  dm-service.ts at the VM ROOT and the e2e silently ran the OLD lib —
+  md5-verify BOTH sides after EVERY rsync. (5) The e2e LEGAL session
+  must be ONE PERSISTENT service (a fresh one per poll restarts the tag
+  walk at the chain readAt every time). (6) `kill <sh-pid>` does NOT kill
+  the next-build child — kill the `next-build` process ITSELF (ps aux |
+  grep next-build) or the lock ('Another next build process is already
+  running') survives. (7) The identityUpdate broadcast returns before
+  the block — the F64 pollUntil pattern (12x15s) is the honest wait.
+
 **(f) RESIDUALS (recorded, deliberate)**: mainnet stays rc.8 (v14, live-proven —
 the F55 identity, the F62 wallet pass); when mainnet moves to v15 the same
 wall appears and the fork flips (the bridge's EvoSDK.mainnetTrusted exists).
